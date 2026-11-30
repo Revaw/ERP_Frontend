@@ -208,7 +208,7 @@ async function fetchData() {
     const res = await getSavHistory(currentPage.value, LIMIT, filters.value)
     interventions.value = res.data
     total.value = res.total
-  } catch (err) {
+  } catch {
     errorMsg.value = "Impossible de charger l'historique SAV."
   } finally {
     loading.value = false

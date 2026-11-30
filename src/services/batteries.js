@@ -97,11 +97,6 @@ export async function getBatteryBySerial(serial) {
   return res.data
 }
 
-// met a jour une batterie en SAV
-export async function updateSavEntry(serial, data) {
-  return axios.post(`${API_URL}/battery/${serial}/sav`, data)
-}
-
 // ajoute ou met a jour un commentaire
 export async function addOrUpdateCommentary(serial, data) {
   return axios.post(`${API_URL}/battery/${serial}/commentary`, data)
