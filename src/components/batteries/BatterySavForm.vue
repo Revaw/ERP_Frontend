@@ -68,6 +68,7 @@
           Ajouter une pièce
         </button>
       </div>
+      <p v-if="partsError" class="field-error">{{ partsError }}</p>
     </div>
 
     <!-- Actions -->
@@ -114,6 +115,7 @@ const form = ref({
 
 const savParts = ref([{ _tempId: Date.now(), sku: '', qty: 1, query: '', open: false }])
 const motifError = ref('')
+const partsError = ref('')
 
 const addPartLine = () => {
   savParts.value.push({ _tempId: Date.now(), sku: '', qty: 1, query: '', open: false })
@@ -156,6 +158,15 @@ const handleSubmit = () => {
     return
   }
   motifError.value = ''
+
+  // Garde-fou stock : une pièce tapée mais jamais cliquée dans la liste n'a
+  // pas de sku — l'ignorer en silence sauterait la déduction de stock
+  const orphan = savParts.value.find((p) => p.query && p.query.trim() && !p.sku)
+  if (orphan) {
+    partsError.value = `« ${orphan.query.trim()} » n'est pas une pièce sélectionnée : choisissez-la dans la liste, ou videz le champ.`
+    return
+  }
+  partsError.value = ''
 
   // Nettoyage des pièces vides
   const partsToAdd = savParts.value.filter((p) => p.sku && p.qty > 0)
