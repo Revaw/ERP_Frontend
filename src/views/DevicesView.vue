@@ -186,6 +186,7 @@ import { useAuthStore } from '@/stores/auth.js'
 import { isTauri } from '@/utils/tauri'
 import { getAllDevices, registerDevice, updateDevice } from '@/services/devices.js'
 import { getAllClients } from '@/services/clients.js'
+import { MULTIBAT_UI_BASE } from '@/services/heatingPads.js'
 import Modal from '@/components/ui/Modal.vue'
 import Loader from '@/components/ui/Loader.vue'
 import ExportExcelButton from '@/components/ui/ExportExcelButton.vue'
@@ -231,6 +232,8 @@ async function load() {
 function openRegister(device) {
   isEditing.value = false
   form.value = { mac: device.deviceId, type: 'multibat', label: '', tenantId: '', notes: '' }
+  // Filet : si le chargement initial du référentiel a échoué, on retente
+  if (clientsList.value.length === 0) loadClients()
   isModalOpen.value = true
 }
 
@@ -244,6 +247,7 @@ function openEdit(device) {
     tenantId: device.registry?.tenantId || '',
     notes: device.registry?.notes || '',
   }
+  if (clientsList.value.length === 0) loadClients()
   isModalOpen.value = true
 }
 
@@ -311,17 +315,23 @@ const exportColumns = [
   { key: 'derniere_activite', label: 'Dernière activité' },
 ]
 
-onMounted(async () => {
-  await load()
+async function loadClients() {
   try {
     clientsList.value = await getAllClients()
   } catch {
     toast.error('Erreur chargement du référentiel clients')
   }
+}
+
+// En parallèle : load() peut être lent (503 broker) et le référentiel
+// clients ne doit pas attendre derrière
+onMounted(() => {
+  load()
+  loadClients()
 })
 
 const openMultibat = async () => {
-  const url = 'https://multibat-interface.onrender.com/#/'
+  const url = `${MULTIBAT_UI_BASE}/`
   if (isTauri()) {
     const { open } = await import('@tauri-apps/plugin-shell')
     open(url)
