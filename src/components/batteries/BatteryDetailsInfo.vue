@@ -105,8 +105,7 @@
             <!-- Jointure par le battery_sn publié par les tapis (firmware V0.4+).
                  La date du dernier status rend visible un appairage périmé
                  (batterie remplacée, cache NVS du tapis jamais effacé). -->
-            <span v-if="tapisPads === null" class="info-row__value">—</span>
-            <span v-else-if="tapisPads.length === 0" class="info-row__value">Aucun détecté</span>
+            <span v-if="!tapisPads || tapisPads.length === 0" class="info-row__value">N/A</span>
             <span v-else class="info-row__value info-row__value--pads">
               <button
                 v-for="pad in tapisPads"
@@ -115,8 +114,7 @@
                 :title="`Voir ce tapis sur multibat-interface (dernier status : ${formatDate(pad.last_status_at)})`"
                 @click="openTapis(pad.deviceId)"
               >
-                <FontAwesomeIcon :icon="['fas', 'temperature-half']" />
-                {{ pad.deviceId }} — vu {{ timeAgo(pad.last_status_at) }}
+                {{ pad.deviceId }}
               </button>
             </span>
           </div>
@@ -477,18 +475,6 @@ const openTapis = async (mac) => {
   } else {
     window.open(url, '_blank')
   }
-}
-
-/** « il y a 3 min / 2 h / 5 j » — rend visible un appairage périmé (cache NVS). */
-const timeAgo = (date) => {
-  const t = Date.parse(date)
-  if (isNaN(t)) return '—'
-  const mins = Math.floor((Date.now() - t) / 60000)
-  if (mins < 1) return "à l'instant"
-  if (mins < 60) return `il y a ${mins} min`
-  const hours = Math.floor(mins / 60)
-  if (hours < 48) return `il y a ${hours} h`
-  return `il y a ${Math.floor(hours / 24)} j`
 }
 
 // Recharger les détails techniques quand la batterie change
