@@ -499,8 +499,10 @@ const handleSaveSav = async (payload) => {
     isEditingSav.value = false
     await fetchTechnicalDetails()
     emit('refresh')
-  } catch {
-    toast.error('Erreur sauvegarde SAV')
+  } catch (err) {
+    // Le backend renvoie des causes exploitables (motif manquant, batterie
+    // non déclarée en SAV, BOM absente…) : on les montre telles quelles.
+    toast.error(err.response?.data?.message || 'Erreur sauvegarde SAV')
   }
 }
 
