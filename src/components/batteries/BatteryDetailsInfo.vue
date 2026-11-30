@@ -105,7 +105,9 @@
             <!-- Jointure par le battery_sn publié par les tapis (firmware V0.4+).
                  La date du dernier status rend visible un appairage périmé
                  (batterie remplacée, cache NVS du tapis jamais effacé). -->
-            <span v-if="!tapisPads || tapisPads.length === 0" class="info-row__value">N/A</span>
+            <!-- « — » = info indisponible (cluster broker down), « N/A » = aucun tapis -->
+            <span v-if="tapisPads === null" class="info-row__value">—</span>
+            <span v-else-if="tapisPads.length === 0" class="info-row__value">N/A</span>
             <span v-else class="info-row__value info-row__value--pads">
               <button
                 v-for="pad in tapisPads"
@@ -443,6 +445,11 @@ const warrantyEndDate = computed(() => {
  * (La garantie, elle, arrive déjà résolue avec la batterie — plus de fetch BOM.)
  */
 const fetchTechnicalDetails = async () => {
+  // Reset : sans ça, un changement de batterie laisserait affichés les
+  // tapis (et l'intervention) de la batterie précédente pendant la requête
+  tapisPads.value = null
+  activeIntervention.value = null
+
   // Pas de requête si pas de numéro de série
   if (!battery.value?.NumeroSerie) return
 
@@ -519,16 +526,19 @@ const mergedSavHistory = computed(() => {
  * Priorité au statut technique ("Réparée", "En attente").
  */
 const displayStatus = computed(() => {
-  // 1. Priorité au statut technique s'il existe (ex: "réparée")
-  if (activeIntervention.value?.status) return activeIntervention.value.status
-  // 2. Sinon statut CSV ("en cours")
-  return 'En cours'
+  // Aligné sur le modèle 3 états des listes (getSavStatusText) : pas de
+  // fiche technique = alerte, pas un faux « En cours »
+  if (activeIntervention.value?.status === 'réparée') return 'Réparée'
+  if (activeIntervention.value?.status === 'en cours') return 'En cours'
+  return '⚠ Sans intervention'
 })
 
-// Couleur du badge SAV
-const badgeVariant = computed(() =>
-  displayStatus.value === 'réparée' ? 'green-tag' : 'yellow-tag',
-)
+// Couleur du badge SAV — même mapping que getSavStatusVariant des listes
+const badgeVariant = computed(() => {
+  if (activeIntervention.value?.status === 'réparée') return 'green-tag'
+  if (activeIntervention.value?.status === 'en cours') return 'red-tag'
+  return 'orange-tag'
+})
 
 // --- HANDLERS ENFANTS ---
 /**
