@@ -217,7 +217,17 @@ async function fetchData() {
 
 async function fetchForExport() {
   const res = await getSavHistory(1, LIMIT, { ...filters.value, all: true })
-  return res.data
+  // Statut exporté = ce que montrent les badges du tableau : un passage sans
+  // fiche technique a status null (colonne vide sinon), et le drapeau
+  // « expédiée à clôturer » n'existe que comme badge
+  return res.data.map((item) => ({
+    ...item,
+    status: item.sans_intervention
+      ? 'Sans intervention'
+      : item.expediee_sans_cloture
+        ? `${item.status} — expédiée, à clôturer`
+        : item.status,
+  }))
 }
 
 function goToPage(page) {
