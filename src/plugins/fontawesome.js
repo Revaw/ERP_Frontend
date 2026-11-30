@@ -56,6 +56,7 @@ import {
   faBoxArchive,
   faInbox,
   faHandshake,
+  faTemperatureHalf,
 
   // Modèles de batterie (fiches passeport)
   faLock,
@@ -142,6 +143,7 @@ library.add(
   faBoxArchive,
   faInbox,
   faHandshake,
+  faTemperatureHalf,
 
   // Modèles de batterie (fiches passeport)
   faLock,

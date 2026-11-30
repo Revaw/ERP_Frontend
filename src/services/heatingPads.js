@@ -1,0 +1,20 @@
+import axios from 'axios'
+import { API_BASE_URL } from '@/config/api.js'
+
+const API_URL = `${API_BASE_URL}/heating-pads`
+
+/** Base des liens vers l'interface de visualisation des tapis (multibat-interface). */
+export const MULTIBAT_UI_BASE = 'https://multibat-interface.onrender.com/index.html#'
+
+/**
+ * Tapis dont le dernier status annonce ce serial de batterie.
+ * Liste vide si aucun tapis ne signale cette batterie (batterie sans tapis,
+ * ou tapis en firmware antérieur à V0.4 qui ne publie pas battery_sn).
+ *
+ * @param {string} serial - Numéro de série de la batterie
+ * @returns {Promise<Array<{deviceId, battery_sn, last_status_at, fw_version, battery_comm_ok}>>}
+ */
+export async function getPadsByBatterySerial(serial) {
+  const res = await axios.get(`${API_URL}/by-battery/${encodeURIComponent(serial)}`)
+  return res.data
+}

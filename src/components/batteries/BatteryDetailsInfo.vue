@@ -101,6 +101,26 @@
             <span class="info-row__value">{{ batteryCapacity || 'Non renseigné' }}</span>
           </div>
           <div class="info-row">
+            <span class="info-row__label">Tapis chauffant</span>
+            <!-- Jointure par le battery_sn publié par les tapis (firmware V0.4+).
+                 La date du dernier status rend visible un appairage périmé
+                 (batterie remplacée, cache NVS du tapis jamais effacé). -->
+            <span v-if="tapisPads === null" class="info-row__value">—</span>
+            <span v-else-if="tapisPads.length === 0" class="info-row__value">Aucun détecté</span>
+            <span v-else class="info-row__value info-row__value--pads">
+              <button
+                v-for="pad in tapisPads"
+                :key="pad.deviceId"
+                class="info-row__link"
+                :title="`Voir ce tapis sur multibat-interface (dernier status : ${formatDate(pad.last_status_at)})`"
+                @click="openTapis(pad.deviceId)"
+              >
+                <FontAwesomeIcon :icon="['fas', 'temperature-half']" />
+                {{ pad.deviceId }} — vu {{ timeAgo(pad.last_status_at) }}
+              </button>
+            </span>
+          </div>
+          <div class="info-row">
             <span class="info-row__label">Statut</span>
             <!-- Statut DÉRIVÉ (dates + flags), comme les badges de la liste.
                  Le champ battery.status stocké est mort (jamais écrit) — voir inventaire-statuts.md -->
@@ -313,6 +333,7 @@ import {
   updateBatteryVersion,
 } from '@/services/batteries'
 import { saveIntervention, getActiveIntervention } from '@/services/sav'
+import { getPadsByBatterySerial, MULTIBAT_UI_BASE } from '@/services/heatingPads'
 import { getAllSpareParts } from '@/services/spareParts'
 import { getAllVersions } from '@/services/versions'
 // Composants UI
@@ -433,6 +454,41 @@ const fetchTechnicalDetails = async () => {
   } catch {
     // Silencieux : pas de toast car donnée secondaire, l'UI reste fonctionnelle
   }
+
+  try {
+    // Tapis annonçant cette batterie (jointure par battery_sn, cluster broker)
+    tapisPads.value = await getPadsByBatterySerial(battery.value.NumeroSerie)
+  } catch {
+    // Silencieux : cluster broker indisponible ≠ page batterie cassée
+    tapisPads.value = null
+  }
+}
+
+// null = pas encore chargé ou cluster indisponible (affiché « — »),
+// [] = aucun tapis ne signale cette batterie, sinon liste des tapis
+const tapisPads = ref(null)
+
+/** Ouvre la page du tapis sur multibat-interface (navigateur externe en Tauri). */
+const openTapis = async (mac) => {
+  const url = `${MULTIBAT_UI_BASE}/heating-pad/${mac}`
+  if (isTauri()) {
+    const { open } = await import('@tauri-apps/plugin-shell')
+    open(url)
+  } else {
+    window.open(url, '_blank')
+  }
+}
+
+/** « il y a 3 min / 2 h / 5 j » — rend visible un appairage périmé (cache NVS). */
+const timeAgo = (date) => {
+  const t = Date.parse(date)
+  if (isNaN(t)) return '—'
+  const mins = Math.floor((Date.now() - t) / 60000)
+  if (mins < 1) return "à l'instant"
+  if (mins < 60) return `il y a ${mins} min`
+  const hours = Math.floor(mins / 60)
+  if (hours < 48) return `il y a ${hours} h`
+  return `il y a ${Math.floor(hours / 24)} j`
 }
 
 // Recharger les détails techniques quand la batterie change
@@ -747,6 +803,15 @@ const toggleWarrantyRevocation = (newState) => {
     &:hover {
       text-decoration: underline;
     }
+  }
+
+  // Plusieurs tapis possibles pour un même serial (banc de test, cache NVS) :
+  // un lien par ligne
+  &__value--pads {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: $spacing-1;
   }
 }
 
