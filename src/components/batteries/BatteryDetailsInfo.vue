@@ -101,6 +101,26 @@
             <span class="info-row__value">{{ batteryCapacity || 'Non renseigné' }}</span>
           </div>
           <div class="info-row">
+            <span class="info-row__label">Tapis chauffant</span>
+            <!-- Jointure par le battery_sn publié par les tapis (firmware V0.4+).
+                 La date du dernier status rend visible un appairage périmé
+                 (batterie remplacée, cache NVS du tapis jamais effacé). -->
+            <!-- « — » = info indisponible (cluster broker down), « N/A » = aucun tapis -->
+            <span v-if="tapisPads === null" class="info-row__value">—</span>
+            <span v-else-if="tapisPads.length === 0" class="info-row__value">N/A</span>
+            <span v-else class="info-row__value info-row__value--pads">
+              <button
+                v-for="pad in tapisPads"
+                :key="pad.deviceId"
+                class="info-row__link"
+                :title="`Voir ce tapis sur multibat-interface (dernier status : ${formatDate(pad.last_status_at)})`"
+                @click="openTapis(pad.deviceId)"
+              >
+                {{ pad.deviceId }}
+              </button>
+            </span>
+          </div>
+          <div class="info-row">
             <span class="info-row__label">Statut</span>
             <!-- Statut DÉRIVÉ (dates + flags), comme les badges de la liste.
                  Le champ battery.status stocké est mort (jamais écrit) — voir inventaire-statuts.md -->
@@ -217,7 +237,8 @@
             class="btn-secondary btn-sm"
             @click="isEditingSav = true"
           >
-            <FontAwesomeIcon :icon="['fas', 'pen-to-square']" /> Éditer
+            <FontAwesomeIcon :icon="['fas', activeIntervention ? 'pen-to-square' : 'plus']" />
+            {{ activeIntervention ? "Modifier l'intervention" : "Créer l'intervention" }}
           </button>
         </div>
 
@@ -226,6 +247,7 @@
           :initialStatus="activeIntervention?.status"
           :initialMotif="activeIntervention?.motif"
           :spareParts="spareParts"
+          :usedParts="activeIntervention?.parts_used || []"
           @save="handleSaveSav"
           @cancel="isEditingSav = false"
         />
@@ -311,6 +333,7 @@ import {
   updateBatteryVersion,
 } from '@/services/batteries'
 import { saveIntervention, getActiveIntervention } from '@/services/sav'
+import { getPadsByBatterySerial, MULTIBAT_UI_BASE } from '@/services/heatingPads'
 import { getAllSpareParts } from '@/services/spareParts'
 import { getAllVersions } from '@/services/versions'
 // Composants UI
@@ -323,6 +346,7 @@ import BatteryCommentaryForm from './BatteryCommentaryForm.vue'
 import Modal from '../ui/Modal.vue'
 // Utilitaires
 import { formatDate } from '@/utils/formatDate'
+import { parseSavDateMs } from '@/utils/savDates'
 import { getBatteryKwh, getStatusText } from '@/utils/batteryHelpers'
 
 const authStore = useAuthStore() // Initialisation du store
@@ -422,6 +446,11 @@ const warrantyEndDate = computed(() => {
  * (La garantie, elle, arrive déjà résolue avec la batterie — plus de fetch BOM.)
  */
 const fetchTechnicalDetails = async () => {
+  // Reset : sans ça, un changement de batterie laisserait affichés les
+  // tapis (et l'intervention) de la batterie précédente pendant la requête
+  tapisPads.value = null
+  activeIntervention.value = null
+
   // Pas de requête si pas de numéro de série
   if (!battery.value?.NumeroSerie) return
 
@@ -430,6 +459,29 @@ const fetchTechnicalDetails = async () => {
     activeIntervention.value = await getActiveIntervention(battery.value.NumeroSerie)
   } catch {
     // Silencieux : pas de toast car donnée secondaire, l'UI reste fonctionnelle
+  }
+
+  try {
+    // Tapis annonçant cette batterie (jointure par battery_sn, cluster broker)
+    tapisPads.value = await getPadsByBatterySerial(battery.value.NumeroSerie)
+  } catch {
+    // Silencieux : cluster broker indisponible ≠ page batterie cassée
+    tapisPads.value = null
+  }
+}
+
+// null = pas encore chargé ou cluster indisponible (affiché « — »),
+// [] = aucun tapis ne signale cette batterie, sinon liste des tapis
+const tapisPads = ref(null)
+
+/** Ouvre la page du tapis sur multibat-interface (navigateur externe en Tauri). */
+const openTapis = async (mac) => {
+  const url = `${MULTIBAT_UI_BASE}/heating-pad/${mac}`
+  if (isTauri()) {
+    const { open } = await import('@tauri-apps/plugin-shell')
+    open(url)
+  } else {
+    window.open(url, '_blank')
   }
 }
 
@@ -452,9 +504,13 @@ const mergedSavHistory = computed(() => {
   )
 
   return sortedHistory.map((entry) => {
+    // parseSavDateMs : date_arrivee est une chaîne NAÏVE (atelier) alors que
+    // linked_date_arrivee vient du serveur en UTC — un Date.parse nu dans un
+    // navigateur non-UTC décale la première et la jointure ne matche jamais
     const isActiveEntry =
       activeIntervention.value &&
-      Date.parse(entry.date_arrivee) === Date.parse(activeIntervention.value.linked_date_arrivee)
+      parseSavDateMs(entry.date_arrivee) ===
+        parseSavDateMs(activeIntervention.value.linked_date_arrivee)
 
     if (isActiveEntry) {
       return {
@@ -475,16 +531,19 @@ const mergedSavHistory = computed(() => {
  * Priorité au statut technique ("Réparée", "En attente").
  */
 const displayStatus = computed(() => {
-  // 1. Priorité au statut technique s'il existe (ex: "réparée")
-  if (activeIntervention.value?.status) return activeIntervention.value.status
-  // 2. Sinon statut CSV ("en cours")
-  return 'En cours'
+  // Aligné sur le modèle 3 états des listes (getSavStatusText) : pas de
+  // fiche technique = alerte, pas un faux « En cours »
+  if (activeIntervention.value?.status === 'réparée') return 'Réparée'
+  if (activeIntervention.value?.status === 'en cours') return 'En cours'
+  return '⚠ Sans intervention'
 })
 
-// Couleur du badge SAV
-const badgeVariant = computed(() =>
-  displayStatus.value === 'réparée' ? 'green-tag' : 'yellow-tag',
-)
+// Couleur du badge SAV — même mapping que getSavStatusVariant des listes
+const badgeVariant = computed(() => {
+  if (activeIntervention.value?.status === 'réparée') return 'green-tag'
+  if (activeIntervention.value?.status === 'en cours') return 'red-tag'
+  return 'orange-tag'
+})
 
 // --- HANDLERS ENFANTS ---
 /**
@@ -497,8 +556,10 @@ const handleSaveSav = async (payload) => {
     isEditingSav.value = false
     await fetchTechnicalDetails()
     emit('refresh')
-  } catch {
-    toast.error('Erreur sauvegarde SAV')
+  } catch (err) {
+    // Le backend renvoie des causes exploitables (motif manquant, batterie
+    // non déclarée en SAV, BOM absente…) : on les montre telles quelles.
+    toast.error(err.response?.data?.message || 'Erreur sauvegarde SAV')
   }
 }
 
@@ -743,6 +804,15 @@ const toggleWarrantyRevocation = (newState) => {
     &:hover {
       text-decoration: underline;
     }
+  }
+
+  // Plusieurs tapis possibles pour un même serial (banc de test, cache NVS) :
+  // un lien par ligne, aligné comme les autres valeurs
+  &__value--pads {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: $spacing-1;
   }
 }
 

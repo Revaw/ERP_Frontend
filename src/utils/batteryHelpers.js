@@ -87,23 +87,28 @@ export function getDaysSinceSavArrival(battery) {
 }
 
 /**
- * Détermine le libellé SAV depuis le statut de l'intervention active.
+ * Détermine le libellé SAV depuis le statut de l'intervention du séjour en cours.
+ * interventionStatus vaut null quand le passage SAV actuel n'a pas encore de
+ * fiche technique (le backend ne renvoie plus les interventions des passages
+ * précédents).
  * @param {Object} battery - L'objet batterie (avec interventionStatus du backend)
- * @returns {String} "En cours" ou "Réparée"
+ * @returns {String} "Réparée", "En cours" ou "⚠ Sans intervention"
  */
 export function getSavStatusText(battery) {
   if (battery.interventionStatus === 'réparée') return 'Réparée'
-  return 'En cours'
+  if (battery.interventionStatus === 'en cours') return 'En cours'
+  return '⚠ Sans intervention'
 }
 
 /**
  * Détermine la couleur du tag SAV depuis le statut de l'intervention active.
  * @param {Object} battery
- * @returns {String} 'green-tag' (réparée) ou 'red-tag' (en cours)
+ * @returns {String} 'green-tag' (réparée), 'red-tag' (en cours) ou 'orange-tag' (sans intervention)
  */
 export function getSavStatusVariant(battery) {
   if (battery.interventionStatus === 'réparée') return 'green-tag'
-  return 'red-tag'
+  if (battery.interventionStatus === 'en cours') return 'red-tag'
+  return 'orange-tag'
 }
 
 /**

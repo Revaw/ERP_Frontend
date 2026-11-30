@@ -6,7 +6,7 @@
         <FontAwesomeIcon :icon="['fas', 'clock-rotate-left']" />
         Historique SAV
       </h1>
-      <p class="page__subtitle">Interventions SAV archivées</p>
+      <p class="page__subtitle">Tous les passages SAV (entrées atelier) et leurs interventions</p>
     </div>
 
     <!-- Filtres -->
@@ -46,7 +46,6 @@
                 <option value="">Tous</option>
                 <option value="en cours">En cours</option>
                 <option value="réparée">Réparée</option>
-                <option value="annulée">Annulée</option>
               </select>
             </div>
           </div>
@@ -82,7 +81,7 @@
     <!-- Vide -->
     <div v-else-if="interventions.length === 0" class="empty-state">
       <FontAwesomeIcon :icon="['fas', 'inbox']" />
-      <p>Aucune intervention trouvée.</p>
+      <p>Aucun passage SAV trouvé.</p>
     </div>
 
     <!-- Tableau -->
@@ -92,6 +91,7 @@
           <tr>
             <th>N° Série</th>
             <th>Date arrivée</th>
+            <th>Date sortie</th>
             <th>Motif</th>
             <th>Statut</th>
             <th>Localisation</th>
@@ -99,18 +99,33 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in interventions" :key="item._id">
+          <tr v-for="item in interventions" :key="`${item.battery_serial}|${item.date_arrivee}`">
             <td>
               <RouterLink :to="`/battery/${item.battery_serial}`" class="serial-link">
                 {{ item.battery_serial }}
               </RouterLink>
             </td>
-            <td>{{ formatDate(item.linked_date_arrivee) }}</td>
+            <td>{{ formatDate(item.date_arrivee) }}</td>
+            <td>{{ item.date_depart ? formatDate(item.date_depart) : '—' }}</td>
             <td>{{ item.motif || '—' }}</td>
             <td>
-              <CustomTag :text="item.status" :variant="statusVariant(item.status)" />
+              <div class="status-tags">
+                <CustomTag
+                  v-if="item.sans_intervention"
+                  text="⚠ Sans intervention"
+                  variant="orange-tag"
+                />
+                <template v-else>
+                  <CustomTag :text="item.status" :variant="statusVariant(item.status)" />
+                  <CustomTag
+                    v-if="item.expediee_sans_cloture"
+                    text="⚠ Expédiée — à clôturer"
+                    variant="red-tag"
+                  />
+                </template>
+              </div>
             </td>
-            <td>{{ item.location }}</td>
+            <td>{{ item.location || '—' }}</td>
             <td>
               <span v-if="!item.parts_used || item.parts_used.length === 0">—</span>
               <span v-else class="parts-list">
@@ -174,7 +189,8 @@ const rangeText = computed(() => {
 
 const exportColumns = [
   { key: 'battery_serial', label: 'N° Série' },
-  { key: 'linked_date_arrivee', label: "Date d'arrivée" },
+  { key: 'date_arrivee', label: "Date d'arrivée" },
+  { key: 'date_depart', label: 'Date de sortie' },
   { key: 'motif', label: 'Motif' },
   { key: 'status', label: 'Statut' },
   { key: 'location', label: 'Localisation' },
@@ -182,7 +198,6 @@ const exportColumns = [
 
 function statusVariant(status) {
   if (status === 'réparée') return 'green-tag'
-  if (status === 'annulée') return 'grey-tag'
   return 'orange-tag'
 }
 
@@ -193,7 +208,7 @@ async function fetchData() {
     const res = await getSavHistory(currentPage.value, LIMIT, filters.value)
     interventions.value = res.data
     total.value = res.total
-  } catch (err) {
+  } catch {
     errorMsg.value = "Impossible de charger l'historique SAV."
   } finally {
     loading.value = false
@@ -202,7 +217,17 @@ async function fetchData() {
 
 async function fetchForExport() {
   const res = await getSavHistory(1, LIMIT, { ...filters.value, all: true })
-  return res.data
+  // Statut exporté = ce que montrent les badges du tableau : un passage sans
+  // fiche technique a status null (colonne vide sinon), et le drapeau
+  // « expédiée à clôturer » n'existe que comme badge
+  return res.data.map((item) => ({
+    ...item,
+    status: item.sans_intervention
+      ? 'Sans intervention'
+      : item.expediee_sans_cloture
+        ? `${item.status} — expédiée, à clôturer`
+        : item.status,
+  }))
 }
 
 function goToPage(page) {
@@ -385,6 +410,12 @@ onMounted(fetchData)
 }
 
 .parts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-1;
+}
+
+.status-tags {
   display: flex;
   flex-wrap: wrap;
   gap: $spacing-1;
