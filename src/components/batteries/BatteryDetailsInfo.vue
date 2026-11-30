@@ -346,6 +346,7 @@ import BatteryCommentaryForm from './BatteryCommentaryForm.vue'
 import Modal from '../ui/Modal.vue'
 // Utilitaires
 import { formatDate } from '@/utils/formatDate'
+import { parseSavDateMs } from '@/utils/savDates'
 import { getBatteryKwh, getStatusText } from '@/utils/batteryHelpers'
 
 const authStore = useAuthStore() // Initialisation du store
@@ -503,9 +504,13 @@ const mergedSavHistory = computed(() => {
   )
 
   return sortedHistory.map((entry) => {
+    // parseSavDateMs : date_arrivee est une chaîne NAÏVE (atelier) alors que
+    // linked_date_arrivee vient du serveur en UTC — un Date.parse nu dans un
+    // navigateur non-UTC décale la première et la jointure ne matche jamais
     const isActiveEntry =
       activeIntervention.value &&
-      Date.parse(entry.date_arrivee) === Date.parse(activeIntervention.value.linked_date_arrivee)
+      parseSavDateMs(entry.date_arrivee) ===
+        parseSavDateMs(activeIntervention.value.linked_date_arrivee)
 
     if (isActiveEntry) {
       return {
