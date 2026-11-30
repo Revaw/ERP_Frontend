@@ -135,10 +135,9 @@
         </div>
         <div class="form-group">
           <label>Type</label>
-          <select v-model="form.type" required>
-            <option value="multibat">MultiBat</option>
-            <option value="heatingPad">Heating Pad</option>
-          </select>
+          <!-- Figé : cet onglet ne gère que les armoires. Les tapis s'identifient
+               tout seuls (battery_sn) et ne s'enregistrent pas à la main. -->
+          <input value="MultiBat" disabled />
         </div>
         <div class="form-group">
           <label>Label</label>
@@ -146,10 +145,23 @@
         </div>
         <div class="form-group">
           <label>Tenant <span class="form-optional">(optionnel)</span></label>
-          <input
-            v-model="form.tenantId"
-            placeholder="Ex : monabee — laisser vide pour usage interne"
-          />
+          <!-- Référentiel clients plutôt que texte libre : une faute de frappe
+               rendrait le device invisible pour le compte client correspondant -->
+          <select v-model="form.tenantId">
+            <option value="">— Usage interne (aucun client)</option>
+            <option
+              v-for="c in clientsList"
+              :key="c.slug"
+              :value="c.slug"
+              :disabled="!c.isActive && form.tenantId !== c.slug"
+            >
+              {{ c.nom }} ({{ c.slug }}){{ c.isActive ? '' : ' — inactif' }}
+            </option>
+            <!-- Valeur héritée absente du référentiel (ancien tenant libre) -->
+            <option v-if="isLegacyTenant" :value="form.tenantId">
+              {{ form.tenantId }} — hors référentiel
+            </option>
+          </select>
         </div>
         <div class="form-group">
           <label>Notes</label>
@@ -173,6 +185,7 @@ import { useToastStore } from '@/stores/toast.js'
 import { useAuthStore } from '@/stores/auth.js'
 import { isTauri } from '@/utils/tauri'
 import { getAllDevices, registerDevice, updateDevice } from '@/services/devices.js'
+import { getAllClients } from '@/services/clients.js'
 import Modal from '@/components/ui/Modal.vue'
 import Loader from '@/components/ui/Loader.vue'
 import ExportExcelButton from '@/components/ui/ExportExcelButton.vue'
@@ -189,6 +202,16 @@ const isModalOpen = ref(false)
 const isEditing = ref(false)
 
 const form = ref({ mac: '', type: 'multibat', label: '', tenantId: '', notes: '' })
+
+// Clients du référentiel (choix de tenant) — les inactifs restent visibles mais
+// désélectionnables, sauf comme valeur courante du device
+const clientsList = ref([])
+
+// Tenant hérité d'avant le référentiel : présent sur le device mais inconnu
+// de la liste — injecté dans le select pour rester visible
+const isLegacyTenant = computed(
+  () => form.value.tenantId && !clientsList.value.some((c) => c.slug === form.value.tenantId),
+)
 
 const registeredCount = computed(() => devices.value.filter((d) => d.registered).length)
 const unregisteredCount = computed(() => devices.value.filter((d) => !d.registered).length)
@@ -215,7 +238,8 @@ function openEdit(device) {
   isEditing.value = true
   form.value = {
     mac: device.deviceId,
-    type: device.registry?.type || 'multibat',
+    // Toujours multibat : la liste ne montre que des armoires
+    type: 'multibat',
     label: device.registry?.label || '',
     tenantId: device.registry?.tenantId || '',
     notes: device.registry?.notes || '',
@@ -287,7 +311,14 @@ const exportColumns = [
   { key: 'derniere_activite', label: 'Dernière activité' },
 ]
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  try {
+    clientsList.value = await getAllClients()
+  } catch {
+    toast.error('Erreur chargement du référentiel clients')
+  }
+})
 
 const openMultibat = async () => {
   const url = 'https://multibat-interface.onrender.com/#/'
