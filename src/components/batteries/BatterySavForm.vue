@@ -113,12 +113,17 @@ const form = ref({
   motif: '',
 })
 
-const savParts = ref([{ _tempId: Date.now(), sku: '', qty: 1, query: '', open: false }])
+// Compteur plutôt que Date.now() : deux lignes créées dans la même
+// milliseconde donneraient des clés v-for dupliquées
+let tempIdSeq = 0
+const newPartLine = () => ({ _tempId: ++tempIdSeq, sku: '', qty: 1, query: '', open: false })
+
+const savParts = ref([newPartLine()])
 const motifError = ref('')
 const partsError = ref('')
 
 const addPartLine = () => {
-  savParts.value.push({ _tempId: Date.now(), sku: '', qty: 1, query: '', open: false })
+  savParts.value.push(newPartLine())
 }
 
 // Recherche de pièce : filtre nom + référence, insensible à la casse.
