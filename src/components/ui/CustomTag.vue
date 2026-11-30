@@ -14,7 +14,7 @@ defineProps({
     type: String,
     default: 'grey-tag',
     validator: (value) =>
-      ['yellow-tag', 'green-tag', 'red-tag', 'grey-tag', 'blue-tag'].includes(value),
+      ['yellow-tag', 'orange-tag', 'green-tag', 'red-tag', 'grey-tag', 'blue-tag'].includes(value),
   },
 })
 </script>
@@ -41,6 +41,12 @@ defineProps({
     background-color: var(--tag-yellow-bg);
     color: var(--tag-yellow-text);
     border-color: var(--tag-yellow-border);
+  }
+
+  &--orange-tag {
+    background-color: var(--tag-orange-bg);
+    color: var(--tag-orange-text);
+    border-color: var(--tag-orange-border);
   }
 
   &--green-tag {
