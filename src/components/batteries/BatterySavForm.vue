@@ -35,12 +35,22 @@
       <label>Pièces utilisées</label>
       <div class="parts-editor">
         <div v-for="(p, index) in savParts" :key="p._tempId" class="part-line">
-          <select v-model="p.sku" required>
-            <option value="">-- Sélectionner une pièce --</option>
-            <option v-for="part in spareParts" :key="part.sku" :value="part.sku">
-              {{ part.name }} ({{ part.sku }})
-            </option>
-          </select>
+          <div class="part-search">
+            <input
+              type="text"
+              v-model="p.query"
+              placeholder="Rechercher une pièce (nom ou référence)..."
+              :class="{ 'part-search__input--invalid': p.query && !p.sku }"
+              @focus="p.open = true"
+              @blur="p.open = false"
+              @input="onQueryInput(p)"
+            />
+            <ul v-if="p.open && matchesFor(p).length" class="part-search__list">
+              <li v-for="part in matchesFor(p)" :key="part.sku" @mousedown.prevent="selectPart(p, part)">
+                {{ part.name }} <span class="part-search__sku">({{ part.sku }})</span>
+              </li>
+            </ul>
+          </div>
           <input
             type="number"
             min="1"
@@ -102,11 +112,37 @@ const form = ref({
   motif: '',
 })
 
-const savParts = ref([{ _tempId: Date.now(), sku: '', qty: 1 }])
+const savParts = ref([{ _tempId: Date.now(), sku: '', qty: 1, query: '', open: false }])
 const motifError = ref('')
 
 const addPartLine = () => {
-  savParts.value.push({ _tempId: Date.now(), sku: '', qty: 1 })
+  savParts.value.push({ _tempId: Date.now(), sku: '', qty: 1, query: '', open: false })
+}
+
+// Recherche de pièce : filtre nom + référence, insensible à la casse.
+// Un select natif navigue lettre à lettre (taper « b » puis « s » saute aux
+// pièces en S) : inutilisable sur un long catalogue.
+const matchesFor = (p) => {
+  const q = (p.query || '').trim().toLowerCase()
+  const parts = q
+    ? props.spareParts.filter(
+        (part) =>
+          part.name.toLowerCase().includes(q) || part.sku.toLowerCase().includes(q),
+      )
+    : props.spareParts
+  return parts.slice(0, 50)
+}
+
+const selectPart = (p, part) => {
+  p.sku = part.sku
+  p.query = `${part.name} (${part.sku})`
+  p.open = false
+}
+
+const onQueryInput = (p) => {
+  // Modifier le texte invalide la sélection : seule une pièce cliquée compte
+  p.sku = ''
+  p.open = true
 }
 
 const removePartLine = (index) => {
@@ -188,10 +224,6 @@ onMounted(() => {
   gap: $spacing-3;
   align-items: center;
 
-  select {
-    flex: 1;
-  }
-
   &__qty {
     width: 80px;
     text-align: center;
@@ -200,13 +232,59 @@ onMounted(() => {
   @media (max-width: $breakpoint-sm) {
     flex-wrap: wrap;
 
-    select {
-      width: 100%;
-    }
-
     &__qty {
       flex: 1;
     }
+  }
+}
+
+.part-search {
+  position: relative;
+  flex: 1;
+
+  input {
+    width: 100%;
+  }
+
+  &__input--invalid {
+    border-color: var(--color-error) !important;
+  }
+
+  &__list {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    margin: $spacing-1 0 0;
+    padding: 0;
+    list-style: none;
+    max-height: 240px;
+    overflow-y: auto;
+    background-color: var(--bg-primary);
+    border: 1px solid var(--border-default);
+    border-radius: $radius-md;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+
+    li {
+      padding: $spacing-2 $spacing-3;
+      font-size: $font-size-sm;
+      cursor: pointer;
+
+      &:hover {
+        background-color: var(--bg-hover);
+      }
+    }
+  }
+
+  &__sku {
+    color: var(--text-secondary);
+    font-size: $font-size-xs;
+  }
+
+  @media (max-width: $breakpoint-sm) {
+    width: 100%;
+    flex: none;
   }
 }
 
