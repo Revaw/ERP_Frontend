@@ -217,7 +217,8 @@
             class="btn-secondary btn-sm"
             @click="isEditingSav = true"
           >
-            <FontAwesomeIcon :icon="['fas', 'pen-to-square']" /> Éditer
+            <FontAwesomeIcon :icon="['fas', activeIntervention ? 'pen-to-square' : 'plus']" />
+            {{ activeIntervention ? "Modifier l'intervention" : "Créer l'intervention" }}
           </button>
         </div>
 
@@ -226,6 +227,7 @@
           :initialStatus="activeIntervention?.status"
           :initialMotif="activeIntervention?.motif"
           :spareParts="spareParts"
+          :usedParts="activeIntervention?.parts_used || []"
           @save="handleSaveSav"
           @cancel="isEditingSav = false"
         />

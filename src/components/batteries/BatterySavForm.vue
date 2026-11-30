@@ -11,8 +11,23 @@
 
     <!-- Motif -->
     <div class="form-group">
-      <label for="motif">Motif SAV</label>
+      <label for="motif">Motif SAV <span class="required">*</span></label>
       <textarea id="motif" v-model="form.motif" rows="3" placeholder="Description du problème..." />
+      <p v-if="motifError" class="field-error">{{ motifError }}</p>
+    </div>
+
+    <!-- Pièces déjà déduites du stock pour ce SAV (lecture seule) -->
+    <div v-if="usedParts.length > 0" class="form-group">
+      <label>Pièces déjà déduites pour ce SAV</label>
+      <div class="used-parts">
+        <span v-for="p in usedParts" :key="p.sku" class="used-parts__chip">
+          {{ p.sku }} × {{ p.qty }}
+        </span>
+      </div>
+      <p class="used-parts__warning">
+        ⚠ Toute pièce saisie ci-dessous sera déduite du stock <strong>en plus</strong> de
+        celles-ci. Pour corriger une erreur : mouvement de stock manuel inverse.
+      </p>
     </div>
 
     <!-- Pièces utilisées -->
@@ -72,6 +87,12 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  // parts_used de l'intervention active : affichées en lecture seule pour
+  // éviter la double saisie (chaque enregistrement déduit EN PLUS du stock)
+  usedParts: {
+    type: Array,
+    default: () => [],
+  },
 })
 
 const emit = defineEmits(['save', 'cancel'])
@@ -82,6 +103,7 @@ const form = ref({
 })
 
 const savParts = ref([{ _tempId: Date.now(), sku: '', qty: 1 }])
+const motifError = ref('')
 
 const addPartLine = () => {
   savParts.value.push({ _tempId: Date.now(), sku: '', qty: 1 })
@@ -92,12 +114,19 @@ const removePartLine = (index) => {
 }
 
 const handleSubmit = () => {
+  // Motif obligatoire (le backend refuse aussi une création sans motif)
+  if (!form.value.motif || !form.value.motif.trim()) {
+    motifError.value = 'Le motif est obligatoire.'
+    return
+  }
+  motifError.value = ''
+
   // Nettoyage des pièces vides
   const partsToAdd = savParts.value.filter((p) => p.sku && p.qty > 0)
 
   emit('save', {
     status: form.value.status,
-    motif: form.value.motif,
+    motif: form.value.motif.trim(),
     parts: partsToAdd,
   })
 }
@@ -115,6 +144,37 @@ onMounted(() => {
   border-radius: $radius-lg;
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-default);
+}
+
+.required {
+  color: var(--color-error);
+}
+
+.field-error {
+  margin: $spacing-1 0 0;
+  font-size: $font-size-sm;
+  color: var(--color-error);
+}
+
+.used-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-2;
+
+  &__chip {
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-default);
+    border-radius: $radius-sm;
+    padding: 2px $spacing-2;
+    font-size: $font-size-xs;
+    white-space: nowrap;
+  }
+
+  &__warning {
+    margin: $spacing-2 0 0;
+    font-size: $font-size-sm;
+    color: var(--color-warning);
+  }
 }
 
 .parts-editor {
