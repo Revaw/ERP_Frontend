@@ -792,11 +792,11 @@ const toggleWarrantyRevocation = (newState) => {
   }
 
   // Plusieurs tapis possibles pour un même serial (banc de test, cache NVS) :
-  // un lien par ligne
+  // un lien par ligne, aligné comme les autres valeurs
   &__value--pads {
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
+    align-items: flex-start;
     gap: $spacing-1;
   }
 }
