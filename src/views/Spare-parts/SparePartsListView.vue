@@ -100,10 +100,10 @@
               <span v-if="part.delivery_delay">{{ part.delivery_delay }} j</span>
               <span v-else class="text-muted">-</span>
             </td>
-            <!-- dernier prix -->
+            <!-- dernier prix (formaté : les prix legacy non arrondis restent en base) -->
             <td data-label="Dernier prix">
               <span v-if="part.last_unit_price != null" class="price-tag">
-                {{ part.last_unit_price }} €
+                {{ formatPrice(part.last_unit_price) }}
               </span>
               <span v-else class="text-muted">—</span>
             </td>
@@ -253,6 +253,7 @@ import {
   reactivateSparePart,
 } from '@/services/spareParts.js'
 import { getAllSparePartWithStock } from '@/services/stock'
+import { formatPrice } from '@/utils/stockHelpers.js'
 // Composants UI
 import Modal from '@/components/ui/Modal.vue'
 import ButtonBack from '@/components/ui/ButtonBack.vue'

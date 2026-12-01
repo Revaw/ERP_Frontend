@@ -112,11 +112,9 @@
                 </td>
 
                 <td data-label="Coût de ligne">
-                  <!-- ?? : en mode édition les lignes reconstruites n'ont pas ce
-                       champ, la cellule affichait un « € » orphelin -->
-                  <span class="price-value">
-                    {{ item.totalLinePrice != null ? `${item.totalLinePrice} €` : '—' }}
-                  </span>
+                  <!-- formatPrice gère l'absence (lignes reconstruites en mode
+                       édition) ET l'arrondi (3.33 × 3 = 9.989999… sinon) -->
+                  <span class="price-value">{{ formatPrice(item.totalLinePrice) }}</span>
                 </td>
 
                 <td v-if="isEditing" class="col-action">

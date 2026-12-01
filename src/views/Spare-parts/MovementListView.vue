@@ -193,7 +193,7 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { getMovementsPaginated } from '@/services/stock.js'
 // Utils
 import { formatDate } from '@/utils/formatDate.js'
-import { getLocationDisplay } from '@/utils/stockHelpers.js'
+import { getLocationDisplay, reasonLabel, formatPrice } from '@/utils/stockHelpers.js'
 // Composants UI
 import ButtonBack from '@/components/ui/ButtonBack.vue'
 import CustomTag from '@/components/ui/CustomTag.vue'
@@ -275,18 +275,8 @@ const rangeText = computed(
     `${currentPage.value * PAGE_SIZE + 1} – ${currentPage.value * PAGE_SIZE + movements.value.length}`,
 )
 
-/** Libellés français des motifs (les codes bruts type sav_replacement restaient visibles). */
-const REASON_LABELS = {
-  manual: 'Manuel',
-  production: 'Production',
-  sav_replacement: 'Remplacement SAV',
-  inventory_adjustment: 'Inventaire',
-}
-const reasonLabel = (reason) => REASON_LABELS[reason] || reason
-
-/** Prix formaté (2 décimales, €) — 10/3 ne doit pas afficher 3.3333333333333335 */
-const formatPrice = (value) =>
-  new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(value)
+// reasonLabel et formatPrice viennent de stockHelpers (partagés avec les
+// autres vues du domaine — review 01/12 : pas de duplication)
 
 async function fetchForExport() {
   const res = await getMovementsPaginated({

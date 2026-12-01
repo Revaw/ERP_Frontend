@@ -218,7 +218,7 @@
                 </span>
               </td>
               <!-- motif -->
-              <td data-label="Motif">{{ m.reason }}</td>
+              <td data-label="Motif">{{ reasonLabel(m.reason) }}</td>
               <!-- date -->
               <td data-label="Date">{{ formatDate(m.createdAt) }}</td>
               <!-- commentaire -->
@@ -241,6 +241,7 @@ import { createMovement, getRecentMovements, getFilteredStocks } from '@/service
 import { getAllLocations } from '@/services/locations.js'
 // Utils
 import { formatDate } from '@/utils/formatDate.js'
+import { reasonLabel } from '@/utils/stockHelpers.js'
 // Composants UI
 import ButtonBack from '@/components/ui/ButtonBack.vue'
 

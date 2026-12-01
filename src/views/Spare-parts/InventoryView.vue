@@ -309,6 +309,14 @@ const confirmValidation = async () => {
 
     const result = await performInventory(locationCode, counts)
     isConfirmModalOpen.value = false
+    // Le PDF doit refléter LE JOURNAL (écarts recalculés par le serveur sur
+    // le stock frais), pas le théorique chargé à l'ouverture de la page
+    const freshBySku = Object.fromEntries(
+      result.adjustments.map((a) => [a.sku, a.theoretical]),
+    )
+    for (const line of inventoryLines.value) {
+      if (freshBySku[line.sku] !== undefined) line.theoreticalStock = freshBySku[line.sku]
+    }
     generateInventoryPdf(inventoryLines.value)
     toast.success(
       `Inventaire enregistré : ${result.adjustments.length} régularisation(s), ${result.unchanged} ligne(s) conformes.`,
@@ -320,8 +328,17 @@ const confirmValidation = async () => {
       error.response?.data?.message || 'Une erreur est survenue lors de la sauvegarde.',
     )
     // Rien n'a été écrit (tout ou rien) mais le théorique affiché peut être
-    // périmé : on recharge pour que l'opérateur reparte d'un état juste
+    // périmé : on recharge — en PRÉSERVANT les comptages déjà saisis (un
+    // inventaire de 30 lignes ne doit pas se retaper pour une erreur réseau)
+    const saved = Object.fromEntries(
+      inventoryLines.value.map((l) => [l.sku, l.actualStock]),
+    )
     await loadStock()
+    for (const line of inventoryLines.value) {
+      if (saved[line.sku] !== undefined && saved[line.sku] !== '') {
+        line.actualStock = saved[line.sku]
+      }
+    }
   } finally {
     isSaving.value = false
   }

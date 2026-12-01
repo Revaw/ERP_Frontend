@@ -267,6 +267,12 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+// Utilisée par « — désactivée » et la modale : n'existait dans aucun style
+// global (review 01/12), le texte s'affichait en couleur normale
+.text-muted {
+  color: var(--text-secondary);
+}
+
 .page {
   max-width: 1000px;
   margin: 0 auto;
