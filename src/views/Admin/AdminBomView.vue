@@ -100,6 +100,14 @@
             />
           </div>
 
+          <!-- Une seule BOM active par type (verrou backend) : avertir AVANT
+               l'envoi plutôt que laisser découvrir le 409 -->
+          <p v-if="activeBomForType" class="form-warning">
+            ⚠ Le type <strong>{{ form.batteryType }}</strong> a déjà une BOM active
+            (version {{ activeBomForType.version }}). Pour la faire évoluer,
+            utilisez « Remplacer » depuis sa fiche — la création sera refusée.
+          </p>
+
           <div class="form-group">
             <label for="location">Emplacement</label>
             <select id="location" v-model="form.location" required>
@@ -262,6 +270,14 @@ const formatBatteryType = () => {
  * @description Envoie la nouvelle BOM au backend.
  * Si une BOM active existe déjà pour ce couple Type/Lieu, le backend renverra une erreur (409).
  */
+// BOM active existante pour le type saisi dans la modale (verrou backend :
+// une seule active par type)
+const activeBomForType = computed(() => {
+  const type = (form.value.batteryType || '').trim().toUpperCase()
+  if (!type) return null
+  return boms.value.find((b) => b.isActive && b.batteryType === type) || null
+})
+
 const isSubmitting = ref(false)
 
 const saveForm = async () => {
@@ -316,6 +332,16 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+.form-warning {
+  margin: 0 0 $spacing-4;
+  padding: $spacing-3;
+  border-radius: $radius-md;
+  background-color: var(--tag-orange-bg);
+  color: var(--tag-orange-text);
+  border: 1px solid var(--tag-orange-border);
+  font-size: $font-size-sm;
+}
+
 .page {
   max-width: 1400px;
   margin: 0 auto;

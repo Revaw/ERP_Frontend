@@ -138,6 +138,9 @@
         </button>
 
         <div v-if="isEditing" class="edit-actions">
+          <span class="edit-actions__hint">
+            Valider créera une nouvelle version et désactivera la BOM actuelle.
+          </span>
           <button class="btn-secondary" @click="cancelEdit">Annuler</button>
           <button class="btn-primary" :disabled="isSubmitting" @click="submitEdit">
             <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : 'check']" :spin="isSubmitting" />
@@ -622,7 +625,13 @@ watch(
 
 .edit-actions {
   display: flex;
+  align-items: center;
   gap: $spacing-3;
+
+  &__hint {
+    font-size: $font-size-sm;
+    color: var(--text-secondary);
+  }
 
   @media (max-width: $breakpoint-sm) {
     flex-direction: column;
