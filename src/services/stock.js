@@ -7,6 +7,21 @@ import { API_BASE_URL } from '@/config/api.js'
 
 const API_URL = `${API_BASE_URL}/stocks`
 
+/**
+ * Régularisation d'inventaire transactionnelle : envoie les COMPTAGES RÉELS
+ * d'un emplacement en une seule requête. Le backend relit le théorique dans
+ * la transaction, calcule les écarts et crée tous les mouvements d'un bloc
+ * (tout ou rien) — fini les N createMovement en Promise.all dont un échec
+ * au milieu laissait des régularisations fantômes.
+ * @param {String} location - Code de l'emplacement
+ * @param {Array<{sku: string, counted_qty: number}>} counts - Comptages réels
+ * @returns {Promise<{inventory_id, adjustments, counted, unchanged}>}
+ */
+export async function performInventory(location, counts) {
+  const res = await axios.post(`${API_URL}/inventory`, { location, counts })
+  return res.data
+}
+
 // Créer un mouvement de stock
 export async function createMovement(payload) {
   try {

@@ -32,19 +32,29 @@
             <td data-label="Code">
               <span class="code-badge">{{ loc.code }}</span>
             </td>
-            <td data-label="Nom">{{ loc.name }}</td>
+            <td data-label="Nom">
+              {{ loc.name }}
+              <span v-if="!loc.active" class="text-muted"> — désactivée</span>
+            </td>
             <td data-label="Date création">{{ formatDate(loc.createdAt) }}</td>
             <td data-label="Actions" class="actions-cell">
-              <button class="btn-secondary btn--sm" @click="openEditModal(loc)">
-                <FontAwesomeIcon :icon="['fas', 'pen-to-square']" />
-                Modifier
-              </button>
-              <button
-                class="btn-icon btn-icon--danger"
-                @click="prepareDeactivate(loc.code)"
-                title="Désactiver"
-              >
-                <FontAwesomeIcon :icon="['fas', 'ban']" />
+              <template v-if="loc.active">
+                <button class="btn-secondary btn--sm" @click="openEditModal(loc)">
+                  <FontAwesomeIcon :icon="['fas', 'pen-to-square']" />
+                  Modifier
+                </button>
+                <button
+                  class="btn-icon btn-icon--danger"
+                  @click="prepareDeactivate(loc.code)"
+                  title="Désactiver"
+                >
+                  <FontAwesomeIcon :icon="['fas', 'ban']" />
+                </button>
+              </template>
+              <!-- La désactivation est annoncée « réversible » : voici le retour -->
+              <button v-else class="btn-secondary btn--sm" @click="reactivate(loc.code)">
+                <FontAwesomeIcon :icon="['fas', 'rotate-left']" />
+                Réactiver
               </button>
             </td>
           </tr>
@@ -125,6 +135,7 @@ import {
   createLocation,
   updateLocation,
   deactivateLocation,
+  reactivateLocation,
 } from '@/services/locations.js'
 // Utils
 import { formatDate } from '@/utils/formatDate.js'
@@ -195,7 +206,7 @@ const saveForm = async () => {
       await createLocation(payload)
     }
     // Rafraîchissement de la liste et fermeture
-    locations.value = await getAllLocations()
+    locations.value = await getAllLocations(true)
     toast.success(isEditing.value ? 'Location modifiée' : 'Location créée')
     closeModal()
   } catch (err) {
@@ -221,7 +232,7 @@ const confirmDeactivate = async () => {
 
   try {
     await deactivateLocation(locationToDeactivate.value)
-    locations.value = await getAllLocations()
+    locations.value = await getAllLocations(true)
     toast.success('Location désactivée')
   } catch (err) {
     toast.error(err.response?.status === 409 ? err.response.data.message : 'Erreur désactivation')
@@ -231,9 +242,24 @@ const confirmDeactivate = async () => {
   }
 }
 
+/**
+ * Réactive une location désactivée (la désactivation est réversible).
+ */
+const reactivate = async (code) => {
+  try {
+    await reactivateLocation(code)
+    locations.value = await getAllLocations(true)
+    toast.success('Location réactivée')
+  } catch (err) {
+    toast.error(err.response?.data?.message || 'Erreur réactivation')
+  }
+}
+
 onMounted(async () => {
   try {
-    locations.value = await getAllLocations()
+    // includeInactive : l'écran d'admin montre aussi les désactivées,
+    // sinon une location fermée disparaissait sans retour possible
+    locations.value = await getAllLocations(true)
   } catch {
     toast.error('Erreur lors du chargement des locations')
   }
@@ -241,6 +267,12 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+// Utilisée par « — désactivée » et la modale : n'existait dans aucun style
+// global (review 01/12), le texte s'affichait en couleur normale
+.text-muted {
+  color: var(--text-secondary);
+}
+
 .page {
   max-width: 1000px;
   margin: 0 auto;

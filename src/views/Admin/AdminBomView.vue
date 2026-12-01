@@ -100,6 +100,14 @@
             />
           </div>
 
+          <!-- Une seule BOM active par type (verrou backend) : avertir AVANT
+               l'envoi plutôt que laisser découvrir le 409 -->
+          <p v-if="activeBomForType" class="form-warning">
+            ⚠ Le type <strong>{{ form.batteryType }}</strong> a déjà une BOM active
+            (version {{ activeBomForType.version }}). Pour la faire évoluer,
+            utilisez « Remplacer » depuis sa fiche — la création sera refusée.
+          </p>
+
           <div class="form-group">
             <label for="location">Emplacement</label>
             <select id="location" v-model="form.location" required>
@@ -147,8 +155,8 @@
 
         <div class="modal__footer">
           <button type="button" class="btn-secondary" @click="closeModal">Annuler</button>
-          <button type="submit" class="btn-primary" @click="saveForm">
-            <FontAwesomeIcon :icon="['fas', 'check']" />
+          <button type="submit" class="btn-primary" :disabled="isSubmitting" @click="saveForm">
+            <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : 'check']" :spin="isSubmitting" />
             Créer
           </button>
         </div>
@@ -262,14 +270,30 @@ const formatBatteryType = () => {
  * @description Envoie la nouvelle BOM au backend.
  * Si une BOM active existe déjà pour ce couple Type/Lieu, le backend renverra une erreur (409).
  */
+// BOM active existante pour le type saisi dans la modale (verrou backend :
+// une seule active par type)
+const activeBomForType = computed(() => {
+  const type = (form.value.batteryType || '').trim().toUpperCase()
+  if (!type) return null
+  return boms.value.find((b) => b.isActive && b.batteryType === type) || null
+})
+
+const isSubmitting = ref(false)
+
 const saveForm = async () => {
+  // Anti double-clic : un double-submit créait deux BOM en chaîne
+  if (isSubmitting.value) return
+  isSubmitting.value = true
   try {
     await createBOM(form.value)
     // Rechargement de la liste après succès
     boms.value = await getAllBOMs()
+    toast.success('BOM créée')
     closeModal()
   } catch (err) {
     toast.error(err.response?.data?.message || 'Erreur création BOM')
+  } finally {
+    isSubmitting.value = false
   }
 }
 /**
@@ -308,6 +332,16 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+.form-warning {
+  margin: 0 0 $spacing-4;
+  padding: $spacing-3;
+  border-radius: $radius-md;
+  background-color: var(--tag-orange-bg);
+  color: var(--tag-orange-text);
+  border: 1px solid var(--tag-orange-border);
+  font-size: $font-size-sm;
+}
+
 .page {
   max-width: 1400px;
   margin: 0 auto;

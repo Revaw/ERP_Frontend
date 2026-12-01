@@ -55,8 +55,14 @@
           <span class="filters-group__label">Recherche</span>
           <div class="filters-group__items">
             <div class="form-group form-group--inline">
-              <label>Nom</label>
-              <input type="text" v-model="filters.name" placeholder="ex: Vis M4" />
+              <label>Recherche</label>
+              <!-- Cherche aussi SKU, commentaire et serial batterie : c'est ce qui
+                   rend retrouvable une « correction SAV RW-… » -->
+              <input
+                type="text"
+                v-model="filters.name"
+                placeholder="Nom, SKU, commentaire, serial…"
+              />
             </div>
 
             <div class="form-group form-group--inline">
@@ -141,10 +147,13 @@
                   <span class="qty-badge" :class="m.qty > 0 ? 'qty-badge--in' : 'qty-badge--out'">
                     {{ m.qty > 0 ? '+' : '' }}{{ m.qty }}
                   </span>
-                  <div class="price-mini" v-if="m.unit_price">{{ m.unit_price }}€/u</div>
+                  <!-- != null : un prix de 0 € doit s'afficher, pas disparaître -->
+                  <div class="price-mini" v-if="m.unit_price != null">
+                    {{ formatPrice(m.unit_price) }}/u
+                  </div>
                 </td>
                 <!-- motif -->
-                <td data-label="Motif" class="reason-cell">{{ m.reason }}</td>
+                <td data-label="Motif" class="reason-cell">{{ reasonLabel(m.reason) }}</td>
                 <!-- location -->
                 <td data-label="Détails">
                   <div v-if="m.location || (m.from_location && m.to_location)" class="detail-item">
@@ -184,7 +193,7 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { getMovementsPaginated } from '@/services/stock.js'
 // Utils
 import { formatDate } from '@/utils/formatDate.js'
-import { getLocationDisplay } from '@/utils/stockHelpers.js'
+import { getLocationDisplay, reasonLabel, formatPrice } from '@/utils/stockHelpers.js'
 // Composants UI
 import ButtonBack from '@/components/ui/ButtonBack.vue'
 import CustomTag from '@/components/ui/CustomTag.vue'
@@ -231,12 +240,11 @@ watch(
  */
 async function loadPage(page) {
   loading.value = true
-  console.log('filters dateStart/dateEnd', filters.value.dateStart, filters.value.dateEnd)
 
   try {
     const res = await getMovementsPaginated({
       page: page + 1,
-      limit: 100,
+      limit: PAGE_SIZE,
       name: filters.value.name || undefined,
       in: filters.value.in,
       out: filters.value.out,
@@ -245,8 +253,6 @@ async function loadPage(page) {
       dateStart: filters.value.dateStart,
       dateEnd: filters.value.dateEnd,
     })
-
-    console.log(res)
 
     movements.value = res.data
     currentPage.value = page
@@ -258,21 +264,28 @@ async function loadPage(page) {
   }
 }
 
+/** Pas de pagination réel (doit matcher le limit envoyé au backend). */
+const PAGE_SIZE = 100
+
 /**
- * @description Affiche la plage d'éléments (ex: "1 – 50").
- * Note: Ce texte est approximatif car le filtrage client réduit le nombre d'items affichés.
+ * @description Affiche la plage d'éléments (ex: "1 – 100").
  */
 const rangeText = computed(
-  () => `${currentPage.value * 50 + 1} – ${currentPage.value * 50 + movements.value.length}`,
+  () =>
+    `${currentPage.value * PAGE_SIZE + 1} – ${currentPage.value * PAGE_SIZE + movements.value.length}`,
 )
+
+// reasonLabel et formatPrice viennent de stockHelpers (partagés avec les
+// autres vues du domaine — review 01/12 : pas de duplication)
 
 async function fetchForExport() {
   const res = await getMovementsPaginated({
     ...filters.value,
     all: true,
-    limit: 100,
+    limit: PAGE_SIZE,
   })
-  return res.data
+  // Motifs en français dans l'export aussi (pas les codes bruts)
+  return res.data.map((m) => ({ ...m, reason: reasonLabel(m.reason) }))
 }
 
 const exportColumns = [

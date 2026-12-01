@@ -8,9 +8,12 @@ import { API_BASE_URL } from '@/config/api.js'
 const API_URL = `${API_BASE_URL}/locations`
 
 // Récupérer toutes les locations (lieus de stockages)
-export async function getAllLocations() {
+// includeInactive : aussi les désactivées (écran d'admin, pour les réactiver)
+export async function getAllLocations(includeInactive = false) {
   try {
-    const res = await axios.get(`${API_URL}`)
+    const res = await axios.get(API_URL, {
+      params: includeInactive ? { includeInactive: 'true' } : {},
+    })
     return res.data.data
   } catch (err) {
     console.error('Erreur API getAllLocations:', err)
@@ -43,5 +46,11 @@ export async function updateLocation(name, data) {
 // Désactiver une location
 export async function deactivateLocation(code) {
   const res = await axios.patch(`${API_URL}/${code}`)
+  return res.data
+}
+
+// Réactiver une location désactivée
+export async function reactivateLocation(code) {
+  const res = await axios.patch(`${API_URL}/${code}/reactivate`)
   return res.data
 }

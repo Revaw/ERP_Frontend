@@ -143,9 +143,19 @@
           <option v-if="mode === 'out'" value="manual">Sortie ponctuelle / manuelle</option>
           <option v-if="mode === 'transfer'" value="manual">Transfert ponctuel / manuel</option>
           <option v-if="mode === 'out'" value="sav_replacement">Remplacement SAV</option>
-          <option value="inventory_adjustment">Ajustement / correctif inventaire</option>
+          <!-- Pas sur un transfert : déplacer du stock n'est pas un inventaire -->
+          <option v-if="mode !== 'transfer'" value="inventory_adjustment">
+            Ajustement / correctif inventaire
+          </option>
         </select>
       </div>
+
+      <!-- Stock actuel de la pièce dans l'emplacement d'origine : l'opérateur
+           sortait « 50 » à l'aveugle et découvrait le stock négatif après -->
+      <p v-if="availableStock !== null" class="stock-hint">
+        Stock actuel de {{ form.sku }} à {{ stockHintLocation }} :
+        <strong>{{ availableStock }}</strong>
+      </p>
 
       <!-- Stock critique, optionnel -->
       <div class="form-group" v-if="mode === 'in' || mode === 'out'">
@@ -163,8 +173,8 @@
       </div>
 
       <div class="form-actions">
-        <button type="submit" class="btn-primary btn--full">
-          <FontAwesomeIcon :icon="['fas', 'check']" />
+        <button type="submit" class="btn-primary btn--full" :disabled="isSubmitting">
+          <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : 'check']" :spin="isSubmitting" />
           Enregistrer le mouvement
         </button>
       </div>
@@ -208,7 +218,7 @@
                 </span>
               </td>
               <!-- motif -->
-              <td data-label="Motif">{{ m.reason }}</td>
+              <td data-label="Motif">{{ reasonLabel(m.reason) }}</td>
               <!-- date -->
               <td data-label="Date">{{ formatDate(m.createdAt) }}</td>
               <!-- commentaire -->
@@ -225,18 +235,17 @@
 import { ref, computed, onMounted, watch } from 'vue'
 //store
 import { useToastStore } from '@/stores/toast'
-import { useAuthStore } from '@/stores/auth.js'
 // Services API
 import { getAllSpareParts } from '@/services/spareParts.js'
-import { createMovement, getRecentMovements } from '@/services/stock.js'
+import { createMovement, getRecentMovements, getFilteredStocks } from '@/services/stock.js'
 import { getAllLocations } from '@/services/locations.js'
 // Utils
 import { formatDate } from '@/utils/formatDate.js'
+import { reasonLabel } from '@/utils/stockHelpers.js'
 // Composants UI
 import ButtonBack from '@/components/ui/ButtonBack.vue'
 
 const toast = useToastStore()
-const authStore = useAuthStore()
 
 // --- ÉTAT RÉACTIF (DATA) ---
 const spareParts = ref([]) // Liste complète des pièces (pour le select SKU)
@@ -261,6 +270,29 @@ const form = ref({
   location: '', // Utilisé pour Entrée/Sortie simple
   from_location: '', // Utilisé pour Transfert (Source)
   to_location: '', // Utilisé pour Transfert (Destination)
+})
+
+// --- STOCK ACTUEL (indication) ---
+// Cache { locationCode: { sku: quantité } } pour ne pas re-requêter à chaque frappe
+const stockCache = ref({})
+const stockHintLocation = computed(() =>
+  mode.value === 'transfer' ? form.value.from_location : form.value.location,
+)
+const availableStock = computed(() => {
+  const loc = stockHintLocation.value
+  if (!form.value.sku || !loc) return null
+  const byLoc = stockCache.value[loc]
+  if (!byLoc) return null
+  return byLoc[form.value.sku] ?? 0
+})
+watch(stockHintLocation, async (loc) => {
+  if (!loc || stockCache.value[loc]) return
+  try {
+    const stocks = await getFilteredStocks(loc)
+    stockCache.value[loc] = Object.fromEntries(stocks.map((s) => [s.sku, s.quantity]))
+  } catch {
+    // Indication best-effort : pas de toast, le backend reste le juge
+  }
 })
 
 // --- LOGIQUE MÉTIER ---
@@ -288,7 +320,10 @@ const setMode = (value) => {
  * @description Validation et envoi du mouvement.
  * Gère la conversion "Coût Total -> Prix Unitaire" et le signe de la quantité.
  */
+const isSubmitting = ref(false)
+
 const handleSubmit = async () => {
+  if (isSubmitting.value) return
   try {
     // 1. Validation de la quantité
     if (!form.value.qty || form.value.qty <= 0) {
@@ -302,24 +337,33 @@ const handleSubmit = async () => {
     }
     // 3. Calcul du Prix Unitaire (Logique UX)
     // L'utilisateur saisit un coût total, le backend attend un prix unitaire.
+    // Champ vidé ('' avec v-model.number) = prix NON renseigné, pas gratuit :
+    // '' / qty donnait 0 et écrasait le dernier prix catalogue à 0 €
     let computedUnitPrice = null
-    if (mode.value === 'in' && form.value.total_cost != null) {
-      // On divise le coût total par la quantité pour obtenir le prix unitaire attendu par le back
+    if (
+      mode.value === 'in' &&
+      form.value.total_cost !== null &&
+      form.value.total_cost !== '' &&
+      form.value.total_cost !== undefined
+    ) {
       computedUnitPrice = form.value.total_cost / form.value.qty
     }
-    // 4. Appel API
+    isSubmitting.value = true
+    // 4. Appel API (createdBy est posé par le backend depuis le token)
     await createMovement({
       ...form.value,
       qty: signedQty,
       unit_price: computedUnitPrice, // Envoi du calculé (peut être null)
-      createdBy: authStore.username,
     })
     // 5. Feedback et Nettoyage
     toast.success('Mouvement enregistré avec succès !')
+    stockCache.value = {} // le stock vient de changer : invalider l'indication
     setMode(mode.value) // Reset le formulaire en gardant le mode
     await loadRecentMovements()
   } catch (err) {
     toast.error(err.response?.data?.message || err.message)
+  } finally {
+    isSubmitting.value = false
   }
 }
 
@@ -359,6 +403,12 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+.stock-hint {
+  margin: 0 0 $spacing-3;
+  font-size: $font-size-sm;
+  color: var(--text-secondary);
+}
+
 // Sélecteur de mode
 .mode-selector {
   display: grid;

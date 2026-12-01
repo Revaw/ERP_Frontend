@@ -100,10 +100,10 @@
               <span v-if="part.delivery_delay">{{ part.delivery_delay }} j</span>
               <span v-else class="text-muted">-</span>
             </td>
-            <!-- dernier prix -->
+            <!-- dernier prix (formaté : les prix legacy non arrondis restent en base) -->
             <td data-label="Dernier prix">
               <span v-if="part.last_unit_price != null" class="price-tag">
-                {{ part.last_unit_price }} €
+                {{ formatPrice(part.last_unit_price) }}
               </span>
               <span v-else class="text-muted">—</span>
             </td>
@@ -216,8 +216,8 @@
       <!-- Actions -->
       <template #footer>
         <button class="btn-secondary" @click="closeModal">Annuler</button>
-        <button class="btn-primary" @click="saveForm">
-          <FontAwesomeIcon :icon="['fas', isEditing ? 'check' : 'plus']" />
+        <button class="btn-primary" :disabled="isSubmitting" @click="saveForm">
+          <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : isEditing ? 'check' : 'plus']" :spin="isSubmitting" />
           {{ isEditing ? 'Enregistrer' : 'Ajouter' }}
         </button>
       </template>
@@ -253,6 +253,7 @@ import {
   reactivateSparePart,
 } from '@/services/spareParts.js'
 import { getAllSparePartWithStock } from '@/services/stock'
+import { formatPrice } from '@/utils/stockHelpers.js'
 // Composants UI
 import Modal from '@/components/ui/Modal.vue'
 import ButtonBack from '@/components/ui/ButtonBack.vue'
@@ -407,7 +408,12 @@ const closeModal = () => {
  * @description Soumet le formulaire
  * Détecte automatiquement s'il faut Créer (POST) ou Mettre à jour (PUT) selon le mode.
  */
+const isSubmitting = ref(false)
+
 const saveForm = async () => {
+  // Anti double-clic : un double-submit créait deux pièces (ou deux PUT)
+  if (isSubmitting.value) return
+
   // Regex : ^ (début) [a-zA-Z0-9-] (lettres, chiffres, tirets uniquement) + (un ou plusieurs) $ (fin)
   const skuRegex = /^[a-zA-Z0-9-]+$/
 
@@ -418,6 +424,7 @@ const saveForm = async () => {
     return // On arrête tout, rien n'est envoyé au serveur
   }
 
+  isSubmitting.value = true
   try {
     if (isEditing.value) {
       // Mode Édition : Mise à jour par SKU
@@ -433,6 +440,8 @@ const saveForm = async () => {
     closeModal()
   } catch (err) {
     toast.error(err.response?.data?.message || "Erreur lors de l'enregistrement")
+  } finally {
+    isSubmitting.value = false
   }
 }
 

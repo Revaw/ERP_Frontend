@@ -52,7 +52,6 @@ const fetchBatteryDetails = async () => {
     const serial = route.params.serial
     // Récupérer les données de la batterie
     battery.value = await getBatteryBySerial(serial)
-    console.log('battery.value', battery.value)
   } catch (err) {
     console.error('Erreur fetchBatteryDetails :', err)
     if (err.response?.status === 404) {

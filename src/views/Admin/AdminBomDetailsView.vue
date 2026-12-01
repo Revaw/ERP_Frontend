@@ -78,7 +78,8 @@
               <tr>
                 <th>SKU - Nom</th>
                 <th>Quantité</th>
-                <th>Dernier prix</th>
+                <!-- C'est le prix de la LIGNE (qté × dernier prix), pas le prix unitaire -->
+                <th>Coût de ligne</th>
                 <th v-if="isEditing" class="col-action"></th>
               </tr>
             </thead>
@@ -110,8 +111,10 @@
                   <span v-else class="qty-badge">{{ item.quantity }}</span>
                 </td>
 
-                <td data-label="Dernier prix">
-                  <span class="price-value"> {{ item.totalLinePrice }} € </span>
+                <td data-label="Coût de ligne">
+                  <!-- formatPrice gère l'absence (lignes reconstruites en mode
+                       édition) ET l'arrondi (3.33 × 3 = 9.989999… sinon) -->
+                  <span class="price-value">{{ formatPrice(item.totalLinePrice) }}</span>
                 </td>
 
                 <td v-if="isEditing" class="col-action">
@@ -138,9 +141,12 @@
         </button>
 
         <div v-if="isEditing" class="edit-actions">
+          <span class="edit-actions__hint">
+            Valider créera une nouvelle version et désactivera la BOM actuelle.
+          </span>
           <button class="btn-secondary" @click="cancelEdit">Annuler</button>
-          <button class="btn-primary" @click="submitEdit">
-            <FontAwesomeIcon :icon="['fas', 'check']" />
+          <button class="btn-primary" :disabled="isSubmitting" @click="submitEdit">
+            <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : 'check']" :spin="isSubmitting" />
             Valider
           </button>
         </div>
@@ -219,7 +225,11 @@ const cancelEdit = () => {
  * Note : Côté backend, cela ne modifie pas la BOM actuelle mais en crée une nouvelle (versioning)
  * et désactive l'ancienne.
  */
+const isSubmitting = ref(false)
+
 const submitEdit = async () => {
+  // Anti double-clic : un double-submit créait deux remplacements de BOM
+  if (isSubmitting.value) return
   try {
     if (!editForm.value.version) return toast.error('Version obligatoire')
     // Vérifier qu'aucune pièce n'est vide
@@ -250,6 +260,7 @@ const submitEdit = async () => {
       version: editForm.value.version,
       items: editForm.value.items.map((i) => ({ sparePart: i.sparePart, quantity: i.quantity })),
     }
+    isSubmitting.value = true
     const newBom = await replaceBOM(bom.value._id, payload)
     isEditing.value = false
     toast.success('BOM mise à jour')
@@ -257,6 +268,8 @@ const submitEdit = async () => {
     router.push(`/admin/bom/${newBom._id}`)
   } catch (err) {
     toast.error(err.response?.data?.message || 'Erreur')
+  } finally {
+    isSubmitting.value = false
   }
 }
 /**
@@ -268,7 +281,6 @@ const loadData = async () => {
     const [allBoms, allParts] = await Promise.all([getAllBOMs(), getAllSpareParts()])
     bom.value = allBoms.find((b) => b._id === route.params.id)
     spareParts.value = allParts
-    console.log('bom.value', bom.value)
   } catch {
     toast.error('Erreur lors du chargement des données')
   }
@@ -615,7 +627,13 @@ watch(
 
 .edit-actions {
   display: flex;
+  align-items: center;
   gap: $spacing-3;
+
+  &__hint {
+    font-size: $font-size-sm;
+    color: var(--text-secondary);
+  }
 
   @media (max-width: $breakpoint-sm) {
     flex-direction: column;

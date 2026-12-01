@@ -22,7 +22,6 @@ import InventoryView from '@/views/Spare-parts/InventoryView.vue'
 import AdminUsersView from '@/views/Admin/AdminUsersView.vue'
 import AdminClientsView from '@/views/Admin/AdminClientsView.vue'
 import AdminClientDetailsView from '@/views/Admin/AdminClientDetailsView.vue'
-import VersionsView from '@/views/Admin/VersionsView.vue'
 import DevicesView from '@/views/DevicesView.vue'
 import PendingDevicesView from '@/views/PendingDevicesView.vue'
 import StatsView from '@/views/StatsView.vue'
@@ -73,10 +72,14 @@ const router = createRouter({
       name: 'spare-parts-list',
       component: SparePartsListView,
     },
+    // Vues d'ÉCRITURE stock/BOM/locations : admin-only (audit 01/12). Le
+    // verrou réel est le checkRole backend ; ce meta.roles évite juste
+    // d'offrir un formulaire fonctionnel à une URL tapée à la main.
     {
       path: '/stock/movement/form',
       name: 'stock-movement-form',
       component: MovementFormView,
+      meta: { roles: ['superadmin', 'moderator'] },
     },
     {
       path: '/stock/list/:location',
@@ -93,17 +96,20 @@ const router = createRouter({
       path: '/admin/locations',
       name: 'admin-locations',
       component: AdminLocationsView,
+      meta: { roles: ['superadmin', 'moderator'] },
     },
     {
       path: '/admin/bom',
       name: 'admin-bom',
       component: AdminBomView,
+      meta: { roles: ['superadmin', 'moderator'] },
     },
     {
       path: '/admin/bom/:id',
       name: 'admin-bom-details',
       component: AdminBomDetailsView,
       props: true,
+      meta: { roles: ['superadmin', 'moderator'] },
     },
     {
       path: '/admin/modeles',
@@ -121,6 +127,7 @@ const router = createRouter({
       path: '/inventory/:location',
       name: 'inventory',
       component: InventoryView,
+      meta: { roles: ['superadmin', 'moderator'] },
     },
     {
       path: '/devices',
