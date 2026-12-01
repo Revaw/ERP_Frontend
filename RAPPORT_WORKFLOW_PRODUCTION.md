@@ -1,1036 +1,204 @@
-# RAPPORT WORKFLOW COMPLET - GESTION DE PRODUCTION BATTERIES
-
-## Vue d'ensemble du système
-
-Ce document décrit le workflow complet de gestion de production des batteries reconditionnées, depuis la création en usine jusqu'à la gestion ERP.
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                           ARCHITECTURE GLOBALE                                   │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│   [1] UI PRODUCTION (Raspberry Pi)                                              │
-│        │                                                                         │
-│        │  printed_serials.csv                                                   │
-│        │  sav_batteries.csv                                                     │
-│        │                                                                         │
-│        ▼  CRON 19h00 quotidien                                                  │
-│   [2] SCRIPT SYNC (sync_to_mongo.py)                                            │
-│        │                                                                         │
-│        │  MongoDB Atlas                                                         │
-│        │                                                                         │
-│        ▼                                                                         │
-│   [3] ERP (Node.js/Vue.js)                                                      │
-│        │                                                                         │
-│        └─► CRON  : Déduction stock automatique                                  │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## PARTIE 1 : UI DE PRODUCTION (Raspberry Pi + Scanette)
-
-### 1.1 Description générale
-
-L'interface de production tourne sur un **Raspberry Pi** équipé d'une **scanette** (pas de clavier/souris). Elle gère tout le cycle de vie de la batterie en usine via des commandes scannées.
-
-**Fichiers principaux :**
-
-- `ui.py` - Interface graphique principale (Tkinter)
-- `printer.py` - Service d'impression (écoute MQTT)
-- `src/ui/scan_manager.py` - Machine à états pour les commandes
-- `src/labels/csv_serial_manager.py` - Gestion des CSV
-- `src/labels/label_templates.py` - Templates ZPL des étiquettes
-
-### 1.2 Types de batteries (A, B, C, D, E)
-
-Les lettres représentent le **type de batterie source** (usagée) utilisée pour fabriquer les batteries reconditionnées :
-
-| Type | Capacités possibles              | Usage         |
-| ---- | -------------------------------- | ------------- |
-| A    | 13 kWh (271Ah) ou 12 kWh (250Ah) | Source type A |
-| B    | 13 kWh (271Ah) ou 12 kWh (250Ah) | Source type B |
-| C    | 13 kWh (271Ah) ou 12 kWh (250Ah) | Source type C |
-| D    | 8.6 kWh (179Ah) uniquement       | Source type D |
-| E    | 8.6 kWh (179Ah) uniquement       | Source type E |
-
-**Important :** Chaque type a une **BOM différente** côté ERP car les pièces nécessaires varient selon la source.
-
----
-
-### 1.3 Cycle de vie complet d'une batterie (côté Production)
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                        CYCLE DE VIE - UI PRODUCTION                             │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  ÉTAPE 1: CRÉATION                                                              │
-│  ════════════════                                                               │
-│  Commande: "create <A|B|C|D|E>"                                                 │
-│                                                                                  │
-│  Actions:                                                                        │
-│  ├─► Génère numéro séquentiel (0000-9999)                                       │
-│  ├─► Crée serial temporaire: "RW-48vXXX0210" (XXX = capacité inconnue)          │
-│  ├─► Génère CodeAleatoireQR (6 caractères)                                      │
-│  ├─► Écrit dans CSV: TimestampImpression, NumeroSerie, CodeAleatoireQR, type    │
-│  └─► Imprime étiquette V1 (interne à la batterie)                               │
-│                                                                                  │
-│  CSV ÉCRIT:                                                                      │
-│  ┌────────────────────┬─────────────────┬───────────────┬──────┬─────────┐      │
-│  │TimestampImpression │ NumeroSerie     │CodeAleatoireQR│ type │ version │      │
-│  ├────────────────────┼─────────────────┼───────────────┼──────┼─────────┤      │
-│  │2025-01-21T10:30:00 │ RW-48vXXX0210   │ LlC2dn        │ B    │ 1.0.5.1 │      │
-│  └────────────────────┴─────────────────┴───────────────┴──────┴─────────┘      │
-│                                                                                  │
-│                              ▼                                                   │
-│                                                                                  │
-│  ÉTAPE 2: TEST PHYSIQUE                                                         │
-│  ══════════════════════                                                         │
-│  (Hors système - test manuel de la batterie)                                    │
-│                                                                                  │
-│                              ▼                                                   │
-│                                                                                  │
-│  ÉTAPE 3: VALIDATION (FINISH)                                                   │
-│  ════════════════════════════                                                   │
-│  Commande: "finish <13|12|8.6>"                                                 │
-│  Puis: Scan du QR interne (V1)                                                  │
-│  Puis: Confirmation "finish <13|12|8.6>"                                        │
-│                                                                                  │
-│  Validations:                                                                    │
-│  ├─► Vérifie compatibilité type/capacité (A,B,C→13,12 | D,E→8.6)               │
-│  └─► Rejette si incompatible                                                    │
-│                                                                                  │
-│  Actions:                                                                        │
-│  ├─► Remplace XXX par capacité réelle (271, 250, ou 179)                        │
-│  ├─► Serial final: "RW-48v2710210"                                              │
-│  ├─► Écrit TimestampTestDone                                                    │
-│  └─► Imprime étiquettes Main + Shipping (ou 3 si downgrade détecté)             │
-│                                                                                  │
-│  CSV MIS À JOUR:                                                                 │
-│  ┌─────────────────┬─────────────────────┐                                      │
-│  │ NumeroSerie     │ RW-48v2710210       │ (XXX → 271)                          │
-│  │ TimestampTestDone│ 2025-01-21T14:00:00│                                      │
-│  └─────────────────┴─────────────────────┘                                      │
-│                                                                                  │
-│                              ▼                                                   │
-│                                                                                  │
-│  ÉTAPE 4: EXPÉDITION                                                            │
-│  ═══════════════════                                                            │
-│  Commande: "expedition"                                                         │
-│  Puis: Scan des serials à expédier (multiples possibles)                        │
-│  Puis: Confirmation "expedition"                                                │
-│                                                                                  │
-│  Validations:                                                                    │
-│  ├─► Batterie doit être testée (pas de XXX)                                     │
-│  ├─► Détecte si batterie en SAV → traitement spécial                            │
-│  └─► Pas de doublons                                                            │
-│                                                                                  │
-│  Actions:                                                                        │
-│  ├─► Écrit TimestampExpedition                                                  │
-│  ├─► Si SAV: met sav_status = "False", update TimestampDepart dans sav_csv      │
-│  └─► Envoie email récapitulatif                                                 │
-│                                                                                  │
-│  CSV MIS À JOUR:                                                                 │
-│  ┌─────────────────────┬─────────────────────┐                                  │
-│  │ TimestampExpedition │ 2025-01-22T09:00:00 │                                  │
-│  │ sav_status          │ False               │ (si était en SAV)                │
-│  └─────────────────────┴─────────────────────┘                                  │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-### 1.4 Gestion SAV (côté Production)
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                           WORKFLOW SAV - UI PRODUCTION                          │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  ENTRÉE SAV                                                                     │
-│  ══════════                                                                     │
-│  Commande: "sav"                                                                │
-│  Puis: Scan du serial de la batterie retournée                                  │
-│                                                                                  │
-│  Actions:                                                                        │
-│  ├─► Vérifie que le serial existe dans printed_serials.csv                      │
-│  ├─► Crée entrée dans sav_batteries.csv (TimestampArrivee, NumeroSerie)         │
-│  └─► Met sav_status = "True" dans printed_serials.csv                           │
-│                                                                                  │
-│  ┌─────────────────────────────────────────────────────────────────┐            │
-│  │ sav_batteries.csv                                               │            │
-│  ├─────────────────────┬─────────────────┬───────────────────────┤            │
-│  │ TimestampArrivee    │ NumeroSerie     │ TimestampDepart       │            │
-│  ├─────────────────────┼─────────────────┼───────────────────────┤            │
-│  │ 2025-01-20T10:00:00 │ RW-48v2710127   │ (vide = encore en SAV)│            │
-│  └─────────────────────┴─────────────────┴───────────────────────┘            │
-│                                                                                  │
-│  SORTIE SAV                                                                     │
-│  ══════════                                                                     │
-│  Via commande "expedition" (détection automatique)                              │
-│                                                                                  │
-│  Actions:                                                                        │
-│  ├─► Détecte sav_status = "True"                                                │
-│  ├─► Met sav_status = "False" dans printed_serials.csv                          │
-│  └─► Écrit TimestampDepart dans sav_batteries.csv                               │
-│                                                                                  │
-│  ⚠️  NOTE IMPORTANTE:                                                           │
-│  L'UI Production contrôle le statut SAV RÉEL (true/false).                      │
-│  L'ERP gère les DÉTAILS (motif, pièces, statut intermédiaire).                  │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-### 1.5 Commandes disponibles (UI Production)
-
-| Commande               | Description             | Données écrites                                                        |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------------- |
-| `create <A-E>`         | Créer nouvelle batterie | TimestampImpression, NumeroSerie (XXX), CodeAleatoireQR, type, version |
-| `finish <13\|12\|8.6>` | Valider après test      | NumeroSerie (capacité réelle), TimestampTestDone                       |
-| `expedition`           | Expédier batterie(s)    | TimestampExpedition, sav_status (si SAV)                               |
-| `sav`                  | Entrée SAV              | sav_status=True, entrée sav_batteries.csv                              |
-| `reprint`              | Réimprimer étiquettes   | (aucune donnée modifiée)                                               |
-| `new qr`               | Générer QR personnalisé | (aucune donnée modifiée)                                               |
-
----
-
-### 1.6 Structure des fichiers CSV (Production)
-
-#### printed_serials.csv
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│ CHAMP               │ TYPE          │ ÉCRIT PAR      │ DESCRIPTION              │
-├─────────────────────┼───────────────┼────────────────┼──────────────────────────┤
-│ TimestampImpression │ ISO DateTime  │ create         │ Date/heure création      │
-│ NumeroSerie         │ String        │ create/finish  │ Serial (XXX puis réel)   │
-│ CodeAleatoireQR     │ String (6ch)  │ create         │ Code QR unique           │
-│ TimestampTestDone   │ ISO DateTime  │ finish         │ Date/heure validation    │
-│ TimestampExpedition │ ISO DateTime  │ expedition     │ Date/heure expédition    │
-│ type                │ Char (A-E)    │ create         │ Type batterie source     │
-│ version             │ String        │ create         │ Version logiciel         │
-│ sav_status          │ "True"/"False"│ sav/expedition │ En SAV actuellement ?    │
-│ score               │ Float         │ script externe │ Score qualité (optionnel)│
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-#### sav_batteries.csv
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│ CHAMP               │ TYPE          │ ÉCRIT PAR      │ DESCRIPTION              │
-├─────────────────────┼───────────────┼────────────────┼──────────────────────────┤
-│ TimestampArrivee    │ ISO DateTime  │ sav            │ Entrée en SAV            │
-│ NumeroSerie         │ String        │ sav            │ Batterie concernée       │
-│ TimestampDepart     │ ISO DateTime  │ expedition     │ Sortie SAV (vide si en cours)│
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-### 1.7 Étiquettes imprimées
-
-| Étiquette             | Moment     | Contenu principal                            |
-| --------------------- | ---------- | -------------------------------------------- |
-| **V1 (Interne)**      | Création   | Serial temporaire, version, date fabrication |
-| **Main (Produit)**    | Validation | Serial final, capacité, specs, QR passport   |
-| **Shipping (Carton)** | Validation | Serial, specs, instructions transport        |
-
----
-
-## PARTIE 2 : SCRIPT DE SYNCHRONISATION
-
-### 2.1 Description
-
-**Fichier :** `2_script_sync/sync_to_mongo.py`
-
-**Exécution :** CRON sur le Raspberry Pi, **tous les jours à 19h00**
-
-**Fonction :** Synchronise les données CSV de production vers MongoDB Atlas
-
-### 2.2 Flux de synchronisation
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                         SYNC CSV → MONGODB (19h00 quotidien)                    │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  [Raspberry Pi]                              [MongoDB Atlas]                     │
-│                                                                                  │
-│  printed_serials.csv ─────┐                                                     │
-│                           │                                                      │
-│  sav_batteries.csv ───────┼──► sync_to_mongo.py ──► Collection: printed_serial  │
-│                           │                                                      │
-│                           │    Transformations:                                  │
-│                           │    ├─► sav_status: "True"/"False" → boolean         │
-│                           │    ├─► Gestion XXX → capacité réelle                │
-│                           │    ├─► Construction sav_history[]                   │
-│                           │    └─► Initialisation stock_deducted=false          │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 2.3 Transformations appliquées
-
-| Transformation               | Détail                                                                     |
-| ---------------------------- | -------------------------------------------------------------------------- |
-| **Anti-duplication serial**  | Si serial avec XXX existe, le remplace par la version avec capacité réelle |
-| **Conversion sav_status**    | String "True"/"False" → Boolean true/false                                 |
-| **Construction sav_history** | Fusionne les entrées de sav_batteries.csv en tableau d'historique          |
-| **Initialisation stock**     | `stock_deducted: false` pour les nouvelles batteries uniquement            |
-
-### 2.4 Champs écrits dans MongoDB
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│ CHAMP MONGODB       │ SOURCE            │ TRANSFORMATION                        │
-├─────────────────────┼───────────────────┼───────────────────────────────────────┤
-│ NumeroSerie         │ CSV               │ Gestion XXX → réel                    │
-│ CodeAleatoireQR     │ CSV               │ Copie directe                         │
-│ TimestampImpression │ CSV               │ Copie directe                         │
-│ TimestampTestDone   │ CSV               │ Copie ou null si vide                 │
-│ TimestampExpedition │ CSV               │ Copie ou null si vide                 │
-│ type                │ CSV               │ Copie directe                         │
-│ version             │ CSV               │ Copie directe                         │
-│ sav_status          │ CSV               │ String → Boolean                      │
-│ score               │ CSV               │ Copie directe                         │
-│ sav_history         │ sav_batteries.csv │ Construction tableau                  │
-│ stock_deducted      │ (initialisé)      │ false sur INSERT uniquement           │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## PARTIE 3 : ERP (Node.js/Vue.js)
-
-### 3.1 Description
-
-L'ERP est une application web complète permettant la gestion des batteries, du stock de pièces détachées, et des BOM (nomenclatures).
-
-**Stack technique :**
-
-- Backend : Node.js + Express + MongoDB
-- Frontend : Vue.js
-
-### 3.1.1 Système d'authentification et autorisations
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    SYSTÈME DE RÔLES ET SCOPES                                    │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  RÔLES UTILISATEUR:                                                             │
-│  ══════════════════                                                             │
-│  • user              - Utilisateur standard (production/lecture)                │
-│  • moderator         - Modérateur (stocks/BOM)                                  │
-│  • superadmin        - Super administrateur (tous accès)                        │
-│  • external_provider - Prestataire externe (accès limité API)                   │
-│                                                                                  │
-│  SCOPES D'ACCÈS:                                                                │
-│  ═══════════════                                                                │
-│  • ERP_USER  - Accès complet à l'ERP (routes /api/*)                           │
-│  • PROVIDER  - Accès limité aux routes prestataires (/api/provider/*)          │
-│                                                                                  │
-│  ATTRIBUTION AUTOMATIQUE:                                                       │
-│  ┌─────────────────────┬────────────────┐                                      │
-│  │ Rôle                │ Scopes         │                                      │
-│  ├─────────────────────┼────────────────┤                                      │
-│  │ user                │ [ERP_USER]     │                                      │
-│  │ moderator           │ [ERP_USER]     │                                      │
-│  │ superadmin          │ [ERP_USER]     │                                      │
-│  │ external_provider   │ [PROVIDER]     │                                      │
-│  └─────────────────────┴────────────────┘                                      │
-│                                                                                  │
-│  PROTECTION DES ROUTES:                                                         │
-│  ══════════════════════                                                         │
-│  • /api/auth/*       → Publique (avec rate limiting)                           │
-│  • /api/batteries/*  → verifyToken + authorizeScope("ERP_USER")                │
-│  • /api/spare-parts/*→ verifyToken + authorizeScope("ERP_USER")                │
-│  • /api/stocks/*     → verifyToken + authorizeScope("ERP_USER")                │
-│  • /api/locations/*  → verifyToken + authorizeScope("ERP_USER")                │
-│  • /api/bom/*        → verifyToken + authorizeScope("ERP_USER")                │
-│  • /api/sav/*        → verifyToken + authorizeScope("ERP_USER")                │
-│  • /api/provider/*              → verifyToken + authorizeScope("PROVIDER")     │
-│  • /api/provider/sav-requests/*→ verifyToken + authorizeScope("PROVIDER")     │
-│  • /api/versions/*             → Publique (sans authentification)              │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.1.2 Collection Versions (route publique)
-
-La collection `versions` stocke la liste des versions logicielles disponibles avec un lien vers le manuel PDF correspondant.
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    COLLECTION VERSIONS (route publique)                          │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  MODÈLE:                                                                        │
-│  ───────                                                                        │
-│  • version      (String, unique, requis) - Ex: "1.0.5.1"                       │
-│  • description  (String, optionnel)      - Description de la version           │
-│  • path         (String, optionnel)      - URL vers le PDF du manuel           │
-│  • timestamps   (createdAt, updatedAt)   - Dates auto                          │
-│                                                                                  │
-│  ROUTE:                                                                         │
-│  ──────                                                                         │
-│  GET /api/versions                                                              │
-│       → Retourne toutes les versions (version + path), triées par date desc    │
-│       → Route PUBLIQUE (pas d'authentification requise)                         │
-│       → Utilisée par : portail prestataire (dropdown), passport batterie (PDF) │
-│                                                                                  │
-│  AJOUT DE VERSIONS:                                                             │
-│  ──────────────────                                                             │
-│  Via script CLI : node scripts/addVersion.js <version> [description] [path]    │
-│  Exemple : node scripts/addVersion.js 1.0.5.1 "Version stable" "https://..."  │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.1.3 Prestataires externes (external_provider)
-
-Les prestataires externes sont des utilisateurs ayant un accès limité au système. Ils ne peuvent pas accéder à l'ERP mais disposent de routes API dédiées pour :
-
-- **Consulter les batteries expédiées** (filtrage par `TimestampExpedition` non null)
-- **Modifier la version des batteries** (avec validation du format et historique)
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    ROUTES PRESTATAIRES (/api/provider)                           │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  GET  /api/provider/batteries                                                   │
-│       → Liste des batteries expédiées (TimestampExpedition ≠ null)              │
-│       → Champs retournés : NumeroSerie, TimestampExpedition,                    │
-│                            sav_history (sans parts_used),                       │
-│                            sav_status, version, isWarrantyRevoked,              │
-│                            version_history, warrantyEndDate                     │
-│       → Champs masqués : type, TimestampTestDone, sav_history[].parts_used    │
-│       → warrantyEndDate calculé en interne via BOM (type utilisé puis retiré) │
-│                                                                                  │
-│  GET  /api/provider/stock                                                       │
-│       → Nombre de batteries en stock agrégé par capacité kWh                   │
-│       → En stock = TimestampTestDone présent, TimestampExpedition absent,       │
-│         isCanceled = false                                                       │
-│       → Retourne : { "13 kWh": N, "12 kWh": N, "8.4 kWh": N }                │
-│       → La capacité est déduite du numéro de série (code Ah après "48v")       │
-│                                                                                  │
-│  GET  /api/provider/batteries/:id                                               │
-│       → Détails d'une batterie par NumeroSerie (si expédiée)                    │
-│       → Mêmes champs que la liste                                               │
-│                                                                                  │
-│  PATCH /api/provider/batteries/:id/version                                      │
-│       → Mise à jour de la version d'une batterie expédiée                       │
-│       → Body: { version: "1.2.3", reason: "Mise à jour firmware" }              │
-│       → Validation format version : uniquement chiffres et points               │
-│         (regex: /^\d+(\.\d+)*$/)                                                │
-│       → Exemples valides : "1.03", "1.3.22.1", "2.0"                            │
-│       → Historique conservé dans version_history[]                              │
-│                                                                                  │
-│  SÉCURITÉ:                                                                      │
-│  ─────────                                                                      │
-│  • Toutes les routes requièrent : verifyToken + authorizeScope("PROVIDER")      │
-│  • Les prestataires ne peuvent voir QUE les batteries expédiées                 │
-│  • Les prestataires ne peuvent modifier QUE les batteries expédiées             │
-│  • Le stock est accessible en lecture (comptage agrégé uniquement)              │
-│  • Les champs internes (type, TimestampTestDone, parts_used) sont masqués      │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.1.4 Demandes SAV prestataire (SavRequest)
-
-Le prestataire peut créer des demandes SAV depuis le portail. Le statut de la demande se résout **dynamiquement** à partir des données Battery existantes, sans modifier le backend existant.
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    DEMANDES SAV (/api/provider/sav-requests)                    │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  MODÈLE SavRequest:                                                             │
-│  ──────────────────                                                             │
-│  • batterySerial  (String, requis)     - NumeroSerie de la batterie            │
-│  • requestedBy    (ObjectId ref User)  - Le provider qui fait la demande       │
-│  • requestedAt    (Date, auto)         - Date de la demande                    │
-│  • reason         (String, requis)     - Motif du client (min 5 caractères)    │
-│  • status         (Enum)              - pending | received | repaired | closed │
-│  • timestamps     (createdAt, updatedAt)                                       │
-│                                                                                  │
-│  ROUTES:                                                                        │
-│  ───────                                                                        │
-│  POST /api/savRequest                                                           │
-│       → Crée une demande SAV                                                   │
-│       → Body: { batterySerial: "RW-48v...", reason: "Défaut constaté..." }    │
-│       → Vérifie que la batterie existe et est expédiée                         │
-│       → Vérifie qu'il n'y a pas déjà une demande active pour ce serial        │
-│       → Retourne 409 si demande déjà en cours                                 │
-│                                                                                  │
-│  GET  /api/savRequest                                                           │
-│       → Liste les demandes du provider connecté (non-closed)                   │
-│       → Résolution DYNAMIQUE du statut (comparaison avec Battery)             │
-│       → Les demandes "closed" disparaissent de la liste                        │
-│                                                                                  │
-│  PATCH /api/savRequest/:id/reason                                               │
-│       → Modifie le motif d'une demande                                         │
-│       → Body: { reason: "Nouveau motif..." }                                   │
-│       → Autorisé UNIQUEMENT si status = "pending"                              │
-│       → Erreur 400 si demande déjà prise en charge                            │
-│                                                                                  │
-│  DELETE /api/savRequest/:id                                                     │
-│       → Supprime (annule) une demande                                          │
-│       → Autorisé UNIQUEMENT si status = "pending"                              │
-│       → Erreur 400 si demande déjà prise en charge                            │
-│       → Retourne 204 No Content                                                │
-│                                                                                  │
-│  TRANSITIONS DE STATUT (automatiques au GET):                                  │
-│  ════════════════════════════════════════════                                   │
-│                                                                                  │
-│  ┌─────────┐     ┌──────────┐     ┌──────────┐     ┌────────┐                │
-│  │ PENDING │────►│ RECEIVED │────►│ REPAIRED │────►│ CLOSED │                │
-│  └─────────┘     └──────────┘     └──────────┘     └────────┘                │
-│   Demande         Batterie         Dernier SAV      Dernier SAV               │
-│   envoyée         reçue en         a status         a date_depart             │
-│                   production       "réparée"        (= ré-expédiée)           │
-│                   (sav_status                                                  │
-│                    = true)                                                      │
-│                                                                                  │
-│  RÈGLES DE RÉSOLUTION:                                                         │
-│  ─────────────────────                                                         │
-│  • pending  + battery.sav_status = true           → received                  │
-│  • received + dernier sav_history.status="réparée"→ repaired                  │
-│  • repaired + dernier sav_history.date_depart set → closed (disparaît)        │
-│                                                                                  │
-│  VISIBILITÉ SELON L'ACTEUR:                                                    │
-│  ──────────────────────────                                                    │
-│  • ERP (GET /api/sav/requests) : affiche pending + received                   │
-│    (le motif reste visible pendant la réparation, masqué dès "repaired")      │
-│  • Provider (GET /api/savRequest) : affiche pending + received + repaired      │
-│    (disparaît uniquement à "closed")                                           │
-│                                                                                  │
-│  ACTIONS PROVIDER SELON STATUT:                                                │
-│  ─────────────────────────────                                                 │
-│  • pending  → peut modifier le motif (PATCH) + peut annuler (DELETE)          │
-│  • received → lecture seule (REVAW a pris en charge)                          │
-│  • repaired → lecture seule                                                    │
-│                                                                                  │
-│  PRINCIPE:                                                                      │
-│  ─────────                                                                      │
-│  • Aucune modification du backend existant (Battery, sync, cron)              │
-│  • Le statut se déduit des données Battery existantes                         │
-│  • La résolution se fait au moment du GET (pas de cron supplémentaire)        │
-│  • Les updates de statut sont persistés en bulk                               │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.2 Données en LECTURE SEULE (venant de la Production)
-
-Ces champs sont synchronisés depuis le CSV et **NE PEUVENT PAS** être modifiés dans l'ERP :
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    CHAMPS LECTURE SEULE (SOURCE: PRODUCTION)                    │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  • NumeroSerie          - Serial unique de la batterie                          │
-│  • CodeAleatoireQR      - Code QR pour le passport                              │
-│  • TimestampImpression  - Date de création                                      │
-│  • TimestampTestDone    - Date de validation/test                               │
-│  • TimestampExpedition  - Date d'expédition                                     │
-│  • type                 - Type de batterie source (A-E)                         │
-│  • score                - Score qualité                                         │
-│  • sav_status           - Statut SAV réel (contrôlé par UI Prod)               │
-│  • sav_history[].date_arrivee  - Dates entrées SAV                             │
-│  • sav_history[].date_depart   - Dates sorties SAV                             │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.3 Données ÉDITABLES dans l'ERP
-
-Ces champs sont gérés uniquement côté ERP :
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                         CHAMPS ÉDITABLES (ERP UNIQUEMENT)                       │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  BATTERIE:                                                                       │
-│  ─────────                                                                       │
-│  • version              - Version logiciel (modifiable via ERP avec historique)│
-│  • version_history[]    - Historique des modifications de version              │
-│  • commentary           - Notes/commentaires libres                             │
-│  • isCanceled           - Marquer comme annulée/rebut                           │
-│  • isWarrantyRevoked    - Révoquer la garantie (ouverture client, etc.)        │
-│  • sav_history[].motif  - Raison de l'intervention SAV                          │
-│  • sav_history[].status - Statut intermédiaire ("en cours" / "réparée")        │
-│  • sav_history[].parts_used - Pièces utilisées [{sku, qty}]                    │
-│                                                                                  │
-│  SYSTÈME:                                                                        │
-│  ────────                                                                        │
-│  • stock_deducted       - Flag déduction stock (auto par CRON prévu)           │
-│  • status               - Calculé depuis timestamps                             │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.4 Calcul du statut batterie (ERP)
-
-Le statut est **calculé automatiquement** basé sur les timestamps :
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                          CALCUL DU STATUT BATTERIE                              │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  Condition                                      │ Statut affiché                │
-│  ───────────────────────────────────────────────┼───────────────────────────────│
-│  sav_status = true                              │ "En SAV"                      │
-│  isCanceled = true                              │ "Annulée"                     │
-│  TimestampExpedition existe                     │ "Expédiée"                    │
-│  TimestampTestDone existe (pas d'expédition)    │ "En stock" (testée, prête)    │
-│  Seulement TimestampImpression                  │ "En production"               │
-│                                                                                  │
-│  Priorité: SAV > Annulée > Expédiée > En stock > En production                  │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.4.1 Révocation de garantie (ERP)
-
-La révocation de garantie est une fonctionnalité **indépendante du statut** de la batterie.
-Elle permet de marquer une batterie comme n'ayant plus droit à la garantie constructeur.
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                         RÉVOCATION DE GARANTIE                                  │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  CHAMP: isWarrantyRevoked (Boolean, défaut: false)                             │
-│                                                                                  │
-│  CAS D'USAGE:                                                                   │
-│  ─────────────                                                                  │
-│  • Ouverture non autorisée par le client                                       │
-│  • Mauvaise utilisation avérée                                                 │
-│  • Modification du produit par un tiers                                        │
-│  • Conditions de garantie non respectées                                       │
-│                                                                                  │
-│  COMPORTEMENT:                                                                  │
-│  ─────────────                                                                  │
-│  • Si isWarrantyRevoked = true :                                               │
-│    → Affiche "RÉVOQUÉE" en rouge à la place de la date de fin de garantie     │
-│    → La batterie n'est plus éligible au SAV sous garantie                     │
-│                                                                                  │
-│  • Si isWarrantyRevoked = false :                                              │
-│    → Affichage normal de la date de fin de garantie                           │
-│                                                                                  │
-│  PERMISSIONS:                                                                   │
-│  ────────────                                                                   │
-│  • Action réservée aux administrateurs (authStore.isAdmin)                     │
-│  • Réversible : possibilité de rétablir la garantie                           │
-│                                                                                  │
-│  API:                                                                           │
-│  ────                                                                           │
-│  POST /api/batteries/battery/:serial/warranty-revocation                        │
-│  Body: { isRevoked: true|false }                                               │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.4.2 Modification de version (ERP + Prestataires)
-
-La version d'une batterie peut être modifiée depuis l'ERP ou par un prestataire externe, avec conservation de l'historique complet des changements.
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                         MODIFICATION DE VERSION                                 │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  CHAMPS:                                                                        │
-│  ───────                                                                        │
-│  • version (String) - Version actuelle de la batterie                          │
-│  • version_history[] - Historique des modifications                            │
-│    ├─ previous_version: Version avant modification                             │
-│    ├─ new_version: Nouvelle version appliquée                                  │
-│    ├─ date: Date de la modification                                            │
-│    ├─ updated_by: Utilisateur ayant fait la modification (ref User)            │
-│    └─ reason: Motif du changement                                              │
-│                                                                                  │
-│  CAS D'USAGE:                                                                   │
-│  ─────────────                                                                  │
-│  • Correction d'une version mal renseignée à la production                     │
-│  • Mise à jour après intervention technique (prestataire)                      │
-│  • Alignement avec une nouvelle nomenclature                                   │
-│                                                                                  │
-│  COMPORTEMENT:                                                                  │
-│  ─────────────                                                                  │
-│  • Chaque modification archive l'ancienne version dans version_history         │
-│  • L'historique est affiché dans la fiche batterie (ordre antéchronologique)   │
-│  • La version actuelle reste affichée en évidence                              │
-│  • Si aucune version initiale, "N/A" est enregistré comme previous_version     │
-│                                                                                  │
-│  API:                                                                           │
-│  ────                                                                           │
-│  ERP:       POST  /api/batteries/battery/:serial/version                        │
-│  Provider:  PATCH /api/provider/batteries/:serial/version                       │
-│  Body: { version: "1.2.3", reason: "Correction après diagnostic" }             │
-│                                                                                  │
-│  VALIDATIONS:                                                                   │
-│  ────────────                                                                   │
-│  • version est requis                                                           │
-│  • La nouvelle version doit être différente de l'actuelle                      │
-│  • Format version (prestataire): uniquement chiffres et points                 │
-│    → Regex: /^\d+(\.\d+)*$/                                                    │
-│    → Exemples valides: "1.03", "1.3.22.1", "2.0"                               │
-│  • Prestataires: uniquement batteries expédiées (TimestampExpedition ≠ null)   │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.5 Workflow SAV côté ERP
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                            WORKFLOW SAV - ERP                                   │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  1. RÉCEPTION (automatique via sync)                                            │
-│     ════════════════════════════════                                            │
-│     - sav_status = true (depuis CSV)                                            │
-│     - sav_history[] contient {date_arrivee} (depuis sav_batteries.csv)          │
-│                                                                                  │
-│  2. DIAGNOSTIC & RÉPARATION (manuel dans ERP)                                   │
-│     ══════════════════════════════════════════                                  │
-│     L'opérateur peut ajouter :                                                  │
-│     - motif : "Défaut BMS", "Cellule HS", etc.                                  │
-│     - status : "en cours" → "réparée"                                           │
-│     - parts_used : [{sku: "BMS-001", qty: 1}, ...]                              │
-│                                                                                  │
-│  3. SORTIE SAV (automatique via sync)                                           │
-│     ═══════════════════════════════════                                         │
-│     - Quand UI Prod fait "expedition" sur batterie SAV                          │
-│     - sav_status revient à false                                                │
-│     - date_depart est renseignée                                                │
-│                                                                                  │
-│  ⚠️  IMPORTANT:                                                                 │
-│  Le statut "réparée" dans l'ERP est INTERMÉDIAIRE.                             │
-│  Seule l'UI Production contrôle le statut SAV RÉEL via sav_status.             │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.6 Déduction automatique de stock (CRON prévu)
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    DÉDUCTION STOCK AUTOMATIQUE (en développement)               │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  Script: back/scripts/triggerProductionDeduction.js                             │
-│  Exécution prévue: CRON quotidien côté Node.js                                  │
-│                                                                                  │
-│  PROCESSUS:                                                                      │
-│  ══════════                                                                      │
-│                                                                                  │
-│  1. Recherche batteries avec:                                                    │
-│     - stock_deducted = false                                                    │
-│     - isCanceled = false                                                        │
-│     - type existe (A, B, C, D, E)                                               │
-│                                                                                  │
-│  2. Pour chaque batterie trouvée:                                               │
-│     ┌─────────────────────────────────────────────────────────────┐             │
-│     │ a. Récupérer BOM active pour ce type                        │             │
-│     │    (ex: BOM type "B" → liste des pièces nécessaires)        │             │
-│     │                                                              │             │
-│     │ b. Pour chaque pièce dans la BOM:                           │             │
-│     │    - Créer mouvement stock négatif (sortie)                 │             │
-│     │    - reason: "production"                                    │             │
-│     │    - battery_serial: <serial de la batterie>                │             │
-│     │    - Décrémenter SparePartStock.quantity                    │             │
-│     │                                                              │             │
-│     │ c. Marquer batterie: stock_deducted = true                  │             │
-│     └─────────────────────────────────────────────────────────────┘             │
-│                                                                                  │
-│  3. Transaction: tout réussit ou tout annulé                                    │
-│                                                                                  │
-│  NOTE: La liste des stocks n'affiche que les pièces ACTIVES                    │
-│  (SparePartStock filtré par part.active ≠ false)                               │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 3.7 Modèle de données ERP
-
-#### Collection: printed_serial (Batteries)
-
-```javascript
-{
-  _id: ObjectId,
-
-  // ══════════════════════════════════════════════════════════════
-  // DONNÉES PRODUCTION (lecture seule, venant du CSV)
-  // ══════════════════════════════════════════════════════════════
-  NumeroSerie: "RW-48v2710210",        // Unique
-  CodeAleatoireQR: "LlC2dn",
-  TimestampImpression: "2025-01-21T10:30:00",
-  TimestampTestDone: "2025-01-21T14:00:00",
-  TimestampExpedition: "2025-01-22T09:00:00",
-  type: "B",                            // A, B, C, D, E
-  version: "1.0.5.1",                   // Modifiable via ERP
-  score: 103.2,                         // Optionnel, via script externe
-  sav_status: false,                    // Contrôlé par UI Prod
-
-  // ══════════════════════════════════════════════════════════════
-  // DONNÉES ERP (éditables dans l'ERP)
-  // ══════════════════════════════════════════════════════════════
-  status: "En production",              // Calculé depuis timestamps
-  commentary: "RAS",                    // Notes libres
-  isCanceled: false,                    // Annulation
-  isWarrantyRevoked: false,             // Révocation de garantie
-  stock_deducted: true,                 // Flag déduction stock
-
-  // Historique des modifications de version
-  version_history: [
-    {
-      previous_version: "1.0.4.0",      // Version avant modification
-      new_version: "1.0.5.1",           // Nouvelle version
-      date: "2025-01-20T14:30:00",      // Date de modification
-      updated_by: ObjectId("..."),       // Utilisateur (ref User)
-      reason: "Correction après diagnostic"
-    }
-  ],
-
-  // Historique SAV (mixte: dates=CSV, détails=ERP)
-  sav_history: [
-    {
-      date_arrivee: "2025-02-10T10:00:00",   // CSV
-      date_depart: "2025-02-15T14:00:00",    // CSV
-      motif: "Défaut BMS",                   // ERP
-      status: "réparée",                     // ERP
-      parts_used: [                          // ERP
-        { sku: "BMS-001", qty: 1 }
-      ]
-    }
-  ]
-}
-```
-
-#### Collection: sav_requests (Demandes SAV prestataire)
-
-```javascript
-{
-  _id: ObjectId,
-  batterySerial: "RW-48v2710210",        // NumeroSerie de la batterie
-  requestedBy: ObjectId("..."),           // Ref User (le provider)
-  requestedAt: "2026-02-16T10:00:00",
-  reason: "Défaut constaté sur le BMS",  // Motif du client
-  status: "pending",                      // pending | received | repaired | closed
-  createdAt: "2026-02-16T10:00:00",
-  updatedAt: "2026-02-16T10:00:00"
-}
-```
-
-#### Collection: versions (Versions logicielles)
-
-```javascript
-{
-  _id: ObjectId,
-  version: "1.0.5.1",                   // Unique, requis
-  description: "Version stable",         // Optionnel
-  path: "https://example.com/v1.0.5.1.pdf", // URL vers le manuel PDF
-  createdAt: "2026-02-13T14:00:00",
-  updatedAt: "2026-02-13T14:00:00"
-}
-```
-
-#### Collection: boms (Nomenclatures)
-
-```javascript
-{
-  _id: ObjectId,
-  batteryType: "B",                     // A, B, C, D, E
-  location: "REVAW",                    // Lieu de production
-  version: "v1",
-  warrantyDuration: 2,                  // Années de garantie
-  isActive: true,
-
-  items: [
-    { sparePart: ObjectId("..."), quantity: 1 },  // BMS
-    { sparePart: ObjectId("..."), quantity: 14 }, // Cellules
-    { sparePart: ObjectId("..."), quantity: 1 },  // Câblage
-    // ...
-  ]
-}
-```
-
----
-
-## PARTIE 4 : SYNTHÈSE - QUI ÉCRIT QUOI ?
-
-### 4.1 Tableau récapitulatif complet
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    MATRICE DE RESPONSABILITÉ DES DONNÉES                        │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│  CHAMP                  │ CRÉATION       │ MODIFICATION     │ SUPPRESSION       │
-│  ═══════════════════════╪════════════════╪══════════════════╪═══════════════════│
-│                                                                                  │
-│  --- DONNÉES BATTERIE (identification) ---                                      │
-│  NumeroSerie            │ UI Prod        │ UI Prod (finish) │ Jamais            │
-│  CodeAleatoireQR        │ UI Prod        │ Jamais           │ Jamais            │
-│  type                   │ UI Prod        │ Jamais           │ Jamais            │
-│  version                │ UI Prod        │ ERP / Provider   │ Jamais            │
-│  version_history        │ ERP / Provider │ ERP / Provider   │ Jamais            │
-│                                                                                  │
-│  --- TIMESTAMPS (cycle de vie) ---                                              │
-│  TimestampImpression    │ UI Prod        │ Jamais           │ Jamais            │
-│  TimestampTestDone      │ UI Prod        │ Jamais           │ Jamais            │
-│  TimestampExpedition    │ UI Prod        │ Jamais           │ Jamais            │
-│                                                                                  │
-│  --- STATUT SAV ---                                                             │
-│  sav_status             │ UI Prod        │ UI Prod          │ N/A (bool)        │
-│  sav_history[].date_*   │ UI Prod        │ UI Prod          │ Jamais            │
-│  sav_history[].motif    │ ERP            │ ERP              │ ERP               │
-│  sav_history[].status   │ ERP            │ ERP              │ N/A               │
-│  sav_history[].parts    │ ERP            │ ERP              │ ERP               │
-│                                                                                  │
-│  --- DONNÉES ERP UNIQUEMENT ---                                                 │
-│  commentary             │ ERP            │ ERP              │ ERP               │
-│  isCanceled             │ ERP            │ ERP              │ N/A (bool)        │
-│  isWarrantyRevoked      │ ERP            │ ERP              │ N/A (bool)        │
-│  status (affiché)       │ Auto (calculé) │ Auto (calculé)   │ N/A               │
-│  stock_deducted         │ Sync (init)    │ CRON ERP         │ N/A (bool)        │
-│                                                                                  │
-│  --- SCORE ---                                                                  │
-│  score                  │ Script externe │ Script externe   │ Jamais            │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 4.2 Flux de données simplifié
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                           FLUX DE DONNÉES GLOBAL                                │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                  │
-│                        ┌──────────────────┐                                     │
-│                        │   UI PRODUCTION  │                                     │
-│                        │  (Raspberry Pi)  │                                     │
-│                        └────────┬─────────┘                                     │
-│                                 │                                                │
-│                    Écrit: Serial, Type, QR,                                     │
-│                    Timestamps, sav_status                                       │
-│                                 │                                                │
-│                                 ▼                                                │
-│                     ┌───────────────────────┐                                   │
-│                     │   printed_serials.csv │                                   │
-│                     │   sav_batteries.csv   │                                   │
-│                     └───────────┬───────────┘                                   │
-│                                 │                                                │
-│                        CRON 19h00 quotidien                                     │
-│                                 │                                                │
-│                                 ▼                                                │
-│                     ┌───────────────────────┐                                   │
-│                     │    SCRIPT SYNC        │                                   │
-│                     │  sync_to_mongo.py     │                                   │
-│                     └───────────┬───────────┘                                   │
-│                                 │                                                │
-│                    Transforme: sav_status→bool,                                 │
-│                    Construit: sav_history[],                                    │
-│                    Init: stock_deducted=false                                   │
-│                                 │                                                │
-│                                 ▼                                                │
-│                     ┌───────────────────────┐                                   │
-│                     │    MONGODB ATLAS      │                                   │
-│                     │  printed_serial       │                                   │
-│                     └───────────┬───────────┘                                   │
-│                                 │                                                │
-│              ┌──────────────────┼──────────────────┐                            │
-│              │                  │                  │                            │
-│              ▼                  ▼                  ▼                            │
-│       ┌────────────┐    ┌────────────┐    ┌────────────┐                        │
-│       │  ERP Vue   │    │ ERP CRON   │    │ ERP API    │                        │
-│       │ (lecture)  │    │ (stock)    │    │ (édition)  │                        │
-│       └────────────┘    └────────────┘    └────────────┘                        │
-│              │                  │                  │                            │
-│         Affiche:         Modifie:           Modifie:                            │
-│         - Statut         - stock_deducted   - commentary                        │
-│         - Historique     - SparePartStock   - isCanceled                        │
-│         - Stats          - Movements        - isWarrantyRevoked                 │
-│                                             - version + historique              │
-│                                             - sav détails                       │
-│                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## PARTIE 5 : POINTS D'ATTENTION & RECOMMANDATIONS
-
-### 5.1 Points critiques
-
-| Point                      | Description                                | Impact                                                              |
-| -------------------------- | ------------------------------------------ | ------------------------------------------------------------------- |
-| **Sync unidirectionnelle** | Données vont uniquement de Prod → ERP      | Modifications ERP (commentary, etc.) ne reviennent jamais vers Prod |
-| **Délai sync**             | CRON à 19h = données visibles le lendemain | Pas de visibilité temps réel dans l'ERP                             |
-| **sav_status autorité**    | UI Prod = source de vérité                 | ERP ne peut pas "forcer" une sortie SAV                             |
-| **stock_deducted**         | CRON pas encore actif                      | Stock non déduit automatiquement actuellement                       |
-| **Score**                  | Entrée via script externe                  | Pas intégré au workflow principal                                   |
-
-### 5.2 Recommandations
-
-1. **Documenter le script de score** - Comment est-il exécuté ? Quelle fréquence ?
-2. **Activer le CRON de déduction stock** - Essentiel pour la gestion des pièces
-3. **Considérer sync plus fréquente** - Si besoin de visibilité temps réel
-4. **Backup CSV** - Les CSV sont la source de vérité, prévoir sauvegarde
-
----
-
-## ANNEXE : Fichiers de référence
-
-### UI Production (1_ui)
-
-- `ui.py` - Interface principale
-- `printer.py` - Service impression MQTT
-- `src/ui/scan_manager.py` - Machine à états commandes
-- `src/labels/csv_serial_manager.py` - Gestion CSV
-- `src/labels/label_templates.py` - Templates ZPL
-
-### Script Sync (2_script_sync)
-
-- `sync_to_mongo.py` - Synchronisation CSV → MongoDB
-
-### ERP (3_erp)
-
-- `back/src/services/batteries.service.js` - Logique métier batteries
-- `back/src/services/production.service.js` - Déduction stock
-- `back/src/services/stock.service.js` - Mouvements stock (filtre pièces actives)
-- `back/src/services/bom.service.js` - Gestion BOM
-- `back/src/models/Battery.model.js` - Schéma batterie
-- `back/src/models/BOM.model.js` - Schéma nomenclature
-- `back/src/models/Version.model.js` - Schéma versions logicielles
-- `back/src/controllers/provider.controller.js` - Contrôleur routes prestataires
-- `back/src/controllers/savRequest.controller.js` - Contrôleur demandes SAV
-- `back/src/controllers/version.controller.js` - Contrôleur route versions
-- `back/src/models/SavRequest.model.js` - Schéma demandes SAV prestataire
-- `back/src/validators/savRequest.validator.js` - Validation demandes SAV
-- `back/src/routes/Provider.routes.js` - Routes prestataires
-- `back/src/routes/SavRequest.routes.js` - Routes demandes SAV
-- `back/src/routes/Version.routes.js` - Route publique versions
-- `back/scripts/addVersion.js` - Script CLI ajout de version
-- `front/src/views/Batterie-views/` - Vues batteries
-- `front/src/components/batteries/` - Composants batteries
-
----
-
-_Document généré le 16/02/2026_
-_Version 1.5 - Ajout demandes SAV prestataire (SavRequest), masquage champs internes GET provider (type, TimestampTestDone, parts\_used)_
+# Cycle de vie d'une batterie — vu de l'ERP (front)
+
+> Document aligné sur le code de `ERP_Frontend` (v0.8.0, décembre 2026).
+> Il décrit ce que l'application montre et permet réellement. Les écritures
+> « atelier » (création, test, expédition, entrées/sorties SAV) viennent de
+> l'interface de production et arrivent dans MongoDB par sa synchronisation :
+> l'ERP les lit, il ne les écrit jamais.
+
+## 1. Répartition des rôles entre systèmes
+
+- **Interface de production (atelier)** : écrit les jalons de vie
+  (`TimestampImpression`, `TimestampTestDone`, `TimestampExpedition`), le
+  client à l'expédition, et le fait physique SAV (`sav_status`,
+  `sav_history[]` avec `date_arrivee` / `date_depart`). Source de vérité.
+- **ERP (cette app)** : consultation du parc, et écritures propres à l'ERP :
+  intervention SAV technique (`savinterventions`), commentaire, version +
+  motif, flags « annulée » / « en test », révocation de garantie,
+  référentiels (clients, modèles, versions, BOM, locations, pièces),
+  mouvements de stock.
+- Règle invariante (audit SAV 30/11) : l'ERP ne touche **jamais**
+  `sav_status` ni les entrées de `sav_history` ; ses statuts d'intervention
+  ne font qu'habiller l'affichage.
+
+## 2. Statut d'une batterie : un statut DÉRIVÉ
+
+Le front ne lit aucun champ `status` stocké (champ mort, jamais écrit). Le
+statut affiché (badge des listes, ligne « Statut » de la fiche) est calculé
+par `src/utils/batteryHelpers.js` (`getStatusText`), dans cet ordre de
+priorité :
+
+1. `isCanceled` → **Annulée** (rouge)
+2. `isInTest` → **En test** (gris)
+3. `sav_status` → **SAV** (rouge)
+4. `TimestampExpedition` → **Expédiée** (vert)
+5. `TimestampTestDone` → **En stock** (bleu)
+6. sinon → **En production** (jaune)
+
+La capacité (13 / 12 / 8 kWh) est elle aussi dérivée, par regex sur le
+numéro de série (`48v271` / `48v250` / `48v167`).
+
+## 3. Tableau de bord et liste de production
+
+- **Accueil (`/`)** : résumé global (total, expédiées, SAV en cours), mois en
+  cours (créées / expédiées, dernière créée), accès rapides, et génération du
+  **mail de fin de mois** (récapitulatif des expéditions d'un mois choisi,
+  copié au presse-papier).
+- **Production (`/allBatteries`)** : liste paginée (cartes), filtres
+  combinables — statuts (En production / Expédiée / SAV / En stock / Annulée /
+  En test), période d'expédition, modèle (13/12/8 kWh), **client** (liste
+  issue du référentiel clients, filtre par slug), numéro de série — et export
+  Excel.
+- **Statistiques (`/stats`)** : courbes mensuelles stock / expéditions (d3),
+  données servies par le backend.
+
+## 4. Fiche batterie (`/battery/:serial`)
+
+### Informations générales
+- Numéro de série, **lien passeport** (ouvre
+  `https://www.revaw.fr/passport/<serial>/<CodeQr>`, navigateur externe sous
+  Tauri).
+- **Version** : affichée, modifiable par un admin via un référentiel de
+  versions actives, avec motif obligatoire ; chaque changement alimente un
+  bloc « Historique des versions » (date, ancienne/nouvelle, motif, auteur).
+- Score, Source/Type (spécifiques seconde vie, masqués si absents).
+- **Modèle** : lien vers la fiche modèle (données passeport UE).
+- **Client** : écrit par l'atelier à l'expédition ; lien vers la fiche client
+  (consultable par tous les utilisateurs ERP).
+- **Tapis chauffant** : liste des tapis dont le dernier status MQTT annonce ce
+  numéro de série (`battery_sn`, publié par les firmwares tapis V0.4+). Chaque
+  tapis est un lien vers multibat-interface. Le backend reconnaît aussi le
+  **code court écrit par le banc** (ex. `A0096` pour `RW-48v2710096`), pas
+  seulement le serial complet. Affichage : « — » = info indisponible (broker
+  injoignable), « N/A » = aucun tapis ne signale cette batterie.
+- Statut dérivé (cf. §2).
+
+### Dates importantes et garantie
+- Impression, fin de test, expédition.
+- **Fin de garantie** = date d'expédition + durée de garantie en années. La
+  durée (`garantieAns`) est **résolue par le backend via le référentiel
+  clients** (croisement `battery.client` × `battery.modele`, conditions
+  commerciales de la fiche client). « - » si non expédiée ou condition non
+  renseignée ; une garantie de 0 an est une valeur valide.
+- **Révocation de garantie** (admin) : bascule `isWarrantyRevoked` avec
+  confirmation ; la fiche affiche alors « RÉVOQUÉE » ; rétablissement possible.
+
+### Actions admin
+- Mettre en test / sortir du test, annuler / réintégrer la batterie (chaque
+  action passe par une modale de confirmation).
+- Commentaire libre (ajout/modification).
+
+## 5. SAV : le modèle à 3 états (refonte du 30/11)
+
+La **présence** d'une batterie dans la liste SAV est pilotée par `sav_status`
+(fait physique atelier). L'intervention ERP (`savinterventions`) ne fait
+qu'habiller l'affichage, avec **trois états** :
+
+| Badge | Signification | Couleur |
+|---|---|---|
+| **⚠ Sans intervention** | Le passage SAV en cours n'a pas encore de fiche technique dans l'ERP | orange |
+| **En cours** | Intervention créée, statut « en cours » | rouge |
+| **Réparée** | Intervention clôturée côté ERP (prête à expédier) | vert |
+
+Le statut **« annulée » n'existe plus** (retiré de l'enum au 30/11) : une
+intervention créée par erreur se clôture en « réparée » avec un motif
+« erreur de SAV ».
+
+La jointure liste/fiche est **stricte par passage** : le backend ne renvoie
+l'intervention que si elle est ancrée sur la `date_arrivee` du séjour en
+cours (`linked_date_arrivee`). Une batterie revenue une seconde fois ne
+réaffiche pas le « Réparée » du passage précédent.
+
+### Liste SAV (`/sav`)
+Cartes des batteries en SAV, avec badge 3 états et compteur « Depuis N j »
+(jours depuis la dernière arrivée), export Excel, lien vers l'historique.
+
+### Bloc « Statut SAV » de la fiche
+Badge 3 états + bouton admin au libellé conditionnel : **« Créer
+l'intervention »** si le passage n'en a pas, **« Modifier l'intervention »**
+sinon.
+
+### Formulaire d'intervention (`BatterySavForm`)
+- Statut : « En cours » ou « Réparée ».
+- **Motif obligatoire** (bloqué côté front, refusé aussi côté backend).
+- **Pièces utilisées** : combobox de recherche (filtre nom + référence,
+  insensible à la casse — remplace le select natif, inutilisable sur un long
+  catalogue). **Garde anti-pièce-non-sélectionnée** : une pièce tapée mais
+  jamais cliquée dans la liste n'a pas de SKU et bloque l'enregistrement
+  (l'ignorer en silence sauterait la déduction de stock).
+- **Bloc « Pièces déjà déduites pour ce SAV »** (lecture seule) : rappelle les
+  `parts_used` de l'intervention active, avec l'avertissement que toute
+  nouvelle ligne sera déduite **en plus** du stock (mécanique additive).
+- **Correction d'une erreur de saisie** : pas d'édition des pièces déjà
+  déduites — on passe un **mouvement de stock manuel inverse** commenté
+  « correction SAV &lt;serial&gt; : &lt;raison&gt; » (retrouvable dans le
+  journal) ; `parts_used` n'est pas corrigé, c'est accepté.
+- Détail stock/BOM : voir RAPPORT_WORKFLOW_SPARE_PARTS.md §5.
+
+### Historique SAV de la fiche
+Fusion de deux sources : le squelette vient de `sav_history` (atelier :
+arrivée, départ, durée), enrichi de l'intervention ERP du passage en cours
+(motif, statut technique, pièces, localisation). La jointure de dates utilise
+`src/utils/savDates.js` : les dates de `sav_history` sont des chaînes ISO
+naïves (heure locale du PC atelier) et se parsent **comme UTC** pour matcher
+l'ancre serveur — convention partagée avec le backend.
+
+### Historique SAV global (`/sav/history`)
+**Une ligne par passage** (entrée `sav_history`), exhaustif par construction,
+intervention optionnelle. Colonnes : serial (lien fiche), date d'arrivée,
+**date de sortie**, motif, statut avec badges — « ⚠ Sans intervention » et
+« ⚠ Expédiée — à clôturer » (batterie sortie alors que l'intervention est
+restée « en cours » : l'oubli est rendu visible, jamais corrigé en douce) —
+localisation, pièces. Filtres (serial, statut, période d'arrivée), pagination,
+export Excel aligné sur les badges.
+
+## 6. Clients et garanties (`/admin/clients`)
+
+Référentiel des distributeurs/revendeurs (chantier de novembre) :
+- **Slug définitif** : clé de jointure avec `Battery.client`, `User.tenantId`
+  et `Device.tenantId` (+ liste clients de l'UI atelier). Le nom est
+  renommable, jamais le slug.
+- **Fiche client** : identité, **« Modèles & garanties »** (conditions
+  commerciales modèle × garantie en années — c'est de là que découle la fin
+  de garantie affichée sur les batteries), contacts, adresses de livraison,
+  notes, et **comptes d'accès aux données** (logins `tenantId = slug`,
+  accès multibat-interface limité à leurs devices).
+- Consultation ouverte à tous les utilisateurs ERP ; édition et comptes
+  d'accès réservés au superadmin (masqués sinon, verrouillés côté backend).
+- Avertissement affiché dans la fiche : ne pas modifier la garantie d'un
+  modèle dont des batteries sont déjà expédiées (effet rétroactif).
+
+## 7. Passeport UE (`/admin/modeles`)
+
+Chantier de novembre (règlement batteries UE 2023/1542) :
+- **Fiches modèles** : référentiel produit (ex. RW-48V27113) portant les
+  données fixes du passeport ; nom non modifiable (clé d'association des
+  batteries), historisation des champs modifiés, désactivation/réactivation
+  (jamais de suppression). Écriture superadmin/moderator.
+- La page « Modèles & versions » regroupe en onglets les fiches modèles et le
+  référentiel des **versions firmware**.
+- Sur la fiche batterie : lien « passeport » public
+  (`revaw.fr/passport/<serial>/<CodeQr>`) et lien vers la fiche modèle.
+
+## 8. Devices (`/devices` et `/devices/pending`)
+
+- Liste des devices vus sur le broker MQTT : statut configuré/non configuré,
+  label, MAC, type, tenant, dernière activité ; lien vers multibat-interface ;
+  export.
+- **Onglet verrouillé MultiBat** : le champ Type est figé à « MultiBat » (les
+  tapis s'identifient seuls via `battery_sn` et ne s'enregistrent pas à la
+  main).
+- **Tenant via le référentiel clients** : select alimenté par les clients
+  (slug), plus de texte libre — une faute de frappe rendrait le device
+  invisible pour le compte client. Une valeur héritée hors référentiel reste
+  affichée « hors référentiel ».
+- Devices en attente : pré-enregistrement (MAC, type multibat/heatingPad,
+  label, tenant, notes) avant la première connexion au broker.
+
+## 9. Ce que le front ne fait pas (et ne documente plus)
+
+- Pas de portail prestataire ni de « demandes SAV prestataire » : la
+  collection `savrequests` est **archivée** et n'est plus utilisée.
+- Pas d'écriture des jalons atelier (création, test, expédition, entrées et
+  sorties SAV) ni de clôture automatique d'intervention à l'expédition.
+- Pas d'édition rétroactive des pièces d'une intervention (voir §5).
