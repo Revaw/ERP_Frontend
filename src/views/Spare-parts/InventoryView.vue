@@ -57,6 +57,7 @@
                   type="number"
                   v-model="line.actualStock"
                   min="0"
+                  step="any"
                   class="stock-input"
                   :class="{ 'stock-input--filled': line.actualStock !== '' }"
                   placeholder="—"
@@ -262,12 +263,14 @@ const filledLines = () =>
  * écarts pour le récapitulatif et ouvre la modale.
  */
 const validateInventory = () => {
-  // min=0 de l'input ne s'applique jamais (bouton hors <form>) : contrôle JS
+  // min=0 de l'input ne s'applique jamais (bouton hors <form>) : contrôle JS.
+  // Nombre ≥ 0, décimales ADMISES : le stock des consommables au prorata
+  // (BOM à 0.5, 0.004…) est fractionnaire — vérifié en prod le 01/12
   const bad = filledLines().find(
-    (line) => !Number.isInteger(Number(line.actualStock)) || Number(line.actualStock) < 0,
+    (line) => !Number.isFinite(Number(line.actualStock)) || Number(line.actualStock) < 0,
   )
   if (bad) {
-    toast.error(`Comptage invalide pour ${bad.sku} : nombre entier ≥ 0 requis.`)
+    toast.error(`Comptage invalide pour ${bad.sku} : nombre ≥ 0 requis.`)
     return
   }
 
