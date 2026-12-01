@@ -90,17 +90,28 @@
       @close="isConfirmModalOpen = false"
     >
       <p>
-        Voulez-vous vraiment enregistrer ces <strong>{{ pendingChangesCount }}</strong> ajustements
-        de stock ?
+        <strong>{{ pendingChanges.length }}</strong> écart(s) détecté(s) — vérifiez-les
+        avant d'enregistrer :
       </p>
+      <!-- Récapituler LES ÉCARTS, pas juste leur nombre : un « 1000 » tapé au
+           lieu de « 100 » doit sauter aux yeux ici, pas dans le journal -->
+      <ul class="inventory-recap">
+        <li v-for="c in pendingChanges" :key="c.sku">
+          <span class="inventory-recap__name">{{ c.name }} ({{ c.sku }})</span>
+          <span class="inventory-recap__diff" :class="c.diff > 0 ? 'is-plus' : 'is-minus'">
+            {{ c.theoretical }} → {{ c.counted }} ({{ c.diff > 0 ? '+' : '' }}{{ c.diff }})
+          </span>
+        </li>
+      </ul>
       <p class="text-muted mt-2">
-        Cette action créera des mouvements de régularisation et générera un rapport PDF.
+        Les écarts seront recalculés sur le stock à l'instant de l'enregistrement
+        (tout ou rien), puis un rapport PDF sera généré.
       </p>
 
       <template #footer>
         <button class="btn-secondary" @click="isConfirmModalOpen = false">Annuler</button>
-        <button class="btn-primary" @click="confirmValidation">
-          <FontAwesomeIcon :icon="['fas', 'check']" />
+        <button class="btn-primary" :disabled="isSaving" @click="confirmValidation">
+          <FontAwesomeIcon :icon="['fas', isSaving ? 'spinner' : 'check']" :spin="isSaving" />
           Confirmer et Enregistrer
         </button>
       </template>
@@ -114,7 +125,7 @@ import { useRoute, useRouter } from 'vue-router'
 //store
 import { useToastStore } from '@/stores/toast'
 // Services API
-import { getFilteredStocks, createMovement } from '@/services/stock'
+import { getFilteredStocks, performInventory } from '@/services/stock'
 // Composants UI
 import Loader from '@/components/ui/Loader.vue'
 import Modal from '@/components/ui/Modal.vue'
@@ -135,7 +146,8 @@ const isSaving = ref(false) // État de chargement pendant la validation (envoi 
 const inventoryLines = ref([]) // Liste principale des lignes d'inventaire (Théorique + Saisie)
 
 const isConfirmModalOpen = ref(false) // <--- ÉTAT POUR LA MODALE
-const pendingChangesCount = ref(0) // <--- POUR AFFICHER LE NB D'ARTICLES DANS LA MODALE
+// Écarts en attente de confirmation, affichés dans la modale récapitulative
+const pendingChanges = ref([])
 
 // Nombre de lignes avec une saisie
 const filledCount = computed(() => {
@@ -238,56 +250,78 @@ const generateInventoryPdf = (allLines) => {
 }
 
 // --- LOGIQUE MÉTIER : VALIDATION ---
+
+/** Lignes remplies par l'opérateur (comptage saisi), validées entières ≥ 0. */
+const filledLines = () =>
+  inventoryLines.value.filter(
+    (line) => line.actualStock !== '' && line.actualStock !== null,
+  )
+
 /**
- * @description Prépare la validation : calcule les changements et ouvre la modale.
+ * @description Prépare la validation : contrôle les saisies, calcule les
+ * écarts pour le récapitulatif et ouvre la modale.
  */
 const validateInventory = () => {
-  const changes = inventoryLines.value.filter((line) => {
-    if (line.actualStock === '' || line.actualStock === null) return false
-    return Number(line.actualStock) !== line.theoreticalStock
-  })
+  // min=0 de l'input ne s'applique jamais (bouton hors <form>) : contrôle JS
+  const bad = filledLines().find(
+    (line) => !Number.isInteger(Number(line.actualStock)) || Number(line.actualStock) < 0,
+  )
+  if (bad) {
+    toast.error(`Comptage invalide pour ${bad.sku} : nombre entier ≥ 0 requis.`)
+    return
+  }
+
+  const changes = filledLines()
+    .filter((line) => Number(line.actualStock) !== line.theoreticalStock)
+    .map((line) => ({
+      sku: line.sku,
+      name: line.name,
+      theoretical: line.theoreticalStock,
+      counted: Number(line.actualStock),
+      diff: Number(line.actualStock) - line.theoreticalStock,
+    }))
 
   if (changes.length === 0) {
     toast.info('Aucune différence détectée à enregistrer.')
     return
   }
 
-  pendingChangesCount.value = changes.length
+  pendingChanges.value = changes
   isConfirmModalOpen.value = true
 }
 
 /**
  * @description Exécution réelle de la sauvegarde (appelée depuis la modale).
+ * UNE requête transactionnelle avec tous les comptages : le backend relit le
+ * théorique à cet instant et crée tous les ajustements d'un bloc. Avant :
+ * N createMovement en Promise.all — un échec au milieu laissait des
+ * régularisations fantômes et un re-essai doublait celles passées.
  */
 const confirmValidation = async () => {
-  isConfirmModalOpen.value = false
-
-  const changes = inventoryLines.value.filter((line) => {
-    if (line.actualStock === '' || line.actualStock === null) return false
-    return Number(line.actualStock) !== line.theoreticalStock
-  })
-
   try {
     isSaving.value = true
-    const promises = changes.map((line) => {
-      const diff = Number(line.actualStock) - line.theoreticalStock
-      return createMovement({
-        sku: line.sku,
-        location: locationCode,
-        qty: diff,
-        reason: 'inventory_adjustment',
-        comment: `Inventaire du ${new Date().toLocaleDateString()}`,
-        createdBy: 'inventory_app',
-      })
-    })
+    // Toutes les lignes comptées (même « inchangées » en apparence : le
+    // backend recalcule l'écart sur le stock FRAIS, pas celui de l'ouverture)
+    const counts = filledLines().map((line) => ({
+      sku: line.sku,
+      counted_qty: Number(line.actualStock),
+    }))
 
-    await Promise.all(promises)
+    const result = await performInventory(locationCode, counts)
+    isConfirmModalOpen.value = false
     generateInventoryPdf(inventoryLines.value)
-    toast.success('Inventaire validé avec succès !')
+    toast.success(
+      `Inventaire enregistré : ${result.adjustments.length} régularisation(s), ${result.unchanged} ligne(s) conformes.`,
+    )
     router.push('/dashboard-spareparts')
   } catch (error) {
-    console.error('Erreur validation inventaire', error)
-    toast.error('Une erreur est survenue lors de la sauvegarde.')
+    isConfirmModalOpen.value = false
+    toast.error(
+      error.response?.data?.message || 'Une erreur est survenue lors de la sauvegarde.',
+    )
+    // Rien n'a été écrit (tout ou rien) mais le théorique affiché peut être
+    // périmé : on recharge pour que l'opérateur reparte d'un état juste
+    await loadStock()
   } finally {
     isSaving.value = false
   }
@@ -305,6 +339,35 @@ onMounted(async () => {
 
   svg {
     color: var(--revaw-primary);
+  }
+}
+
+.inventory-recap {
+  margin: $spacing-3 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 260px;
+  overflow-y: auto;
+
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: $spacing-3;
+    padding: $spacing-1 0;
+    font-size: $font-size-sm;
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  &__diff {
+    font-weight: $font-weight-semibold;
+    white-space: nowrap;
+
+    &.is-plus {
+      color: var(--tag-green-text);
+    }
+    &.is-minus {
+      color: var(--tag-red-text);
+    }
   }
 }
 
