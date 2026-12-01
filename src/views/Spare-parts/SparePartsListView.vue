@@ -216,8 +216,8 @@
       <!-- Actions -->
       <template #footer>
         <button class="btn-secondary" @click="closeModal">Annuler</button>
-        <button class="btn-primary" @click="saveForm">
-          <FontAwesomeIcon :icon="['fas', isEditing ? 'check' : 'plus']" />
+        <button class="btn-primary" :disabled="isSubmitting" @click="saveForm">
+          <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : isEditing ? 'check' : 'plus']" :spin="isSubmitting" />
           {{ isEditing ? 'Enregistrer' : 'Ajouter' }}
         </button>
       </template>
@@ -407,7 +407,12 @@ const closeModal = () => {
  * @description Soumet le formulaire
  * Détecte automatiquement s'il faut Créer (POST) ou Mettre à jour (PUT) selon le mode.
  */
+const isSubmitting = ref(false)
+
 const saveForm = async () => {
+  // Anti double-clic : un double-submit créait deux pièces (ou deux PUT)
+  if (isSubmitting.value) return
+
   // Regex : ^ (début) [a-zA-Z0-9-] (lettres, chiffres, tirets uniquement) + (un ou plusieurs) $ (fin)
   const skuRegex = /^[a-zA-Z0-9-]+$/
 
@@ -418,6 +423,7 @@ const saveForm = async () => {
     return // On arrête tout, rien n'est envoyé au serveur
   }
 
+  isSubmitting.value = true
   try {
     if (isEditing.value) {
       // Mode Édition : Mise à jour par SKU
@@ -433,6 +439,8 @@ const saveForm = async () => {
     closeModal()
   } catch (err) {
     toast.error(err.response?.data?.message || "Erreur lors de l'enregistrement")
+  } finally {
+    isSubmitting.value = false
   }
 }
 

@@ -163,8 +163,8 @@
       </div>
 
       <div class="form-actions">
-        <button type="submit" class="btn-primary btn--full">
-          <FontAwesomeIcon :icon="['fas', 'check']" />
+        <button type="submit" class="btn-primary btn--full" :disabled="isSubmitting">
+          <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : 'check']" :spin="isSubmitting" />
           Enregistrer le mouvement
         </button>
       </div>
@@ -225,7 +225,6 @@
 import { ref, computed, onMounted, watch } from 'vue'
 //store
 import { useToastStore } from '@/stores/toast'
-import { useAuthStore } from '@/stores/auth.js'
 // Services API
 import { getAllSpareParts } from '@/services/spareParts.js'
 import { createMovement, getRecentMovements } from '@/services/stock.js'
@@ -236,7 +235,6 @@ import { formatDate } from '@/utils/formatDate.js'
 import ButtonBack from '@/components/ui/ButtonBack.vue'
 
 const toast = useToastStore()
-const authStore = useAuthStore()
 
 // --- ÉTAT RÉACTIF (DATA) ---
 const spareParts = ref([]) // Liste complète des pièces (pour le select SKU)
@@ -288,7 +286,10 @@ const setMode = (value) => {
  * @description Validation et envoi du mouvement.
  * Gère la conversion "Coût Total -> Prix Unitaire" et le signe de la quantité.
  */
+const isSubmitting = ref(false)
+
 const handleSubmit = async () => {
+  if (isSubmitting.value) return
   try {
     // 1. Validation de la quantité
     if (!form.value.qty || form.value.qty <= 0) {
@@ -302,17 +303,23 @@ const handleSubmit = async () => {
     }
     // 3. Calcul du Prix Unitaire (Logique UX)
     // L'utilisateur saisit un coût total, le backend attend un prix unitaire.
+    // Champ vidé ('' avec v-model.number) = prix NON renseigné, pas gratuit :
+    // '' / qty donnait 0 et écrasait le dernier prix catalogue à 0 €
     let computedUnitPrice = null
-    if (mode.value === 'in' && form.value.total_cost != null) {
-      // On divise le coût total par la quantité pour obtenir le prix unitaire attendu par le back
+    if (
+      mode.value === 'in' &&
+      form.value.total_cost !== null &&
+      form.value.total_cost !== '' &&
+      form.value.total_cost !== undefined
+    ) {
       computedUnitPrice = form.value.total_cost / form.value.qty
     }
-    // 4. Appel API
+    isSubmitting.value = true
+    // 4. Appel API (createdBy est posé par le backend depuis le token)
     await createMovement({
       ...form.value,
       qty: signedQty,
       unit_price: computedUnitPrice, // Envoi du calculé (peut être null)
-      createdBy: authStore.username,
     })
     // 5. Feedback et Nettoyage
     toast.success('Mouvement enregistré avec succès !')
@@ -320,6 +327,8 @@ const handleSubmit = async () => {
     await loadRecentMovements()
   } catch (err) {
     toast.error(err.response?.data?.message || err.message)
+  } finally {
+    isSubmitting.value = false
   }
 }
 

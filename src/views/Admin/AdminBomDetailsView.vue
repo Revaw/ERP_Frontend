@@ -139,8 +139,8 @@
 
         <div v-if="isEditing" class="edit-actions">
           <button class="btn-secondary" @click="cancelEdit">Annuler</button>
-          <button class="btn-primary" @click="submitEdit">
-            <FontAwesomeIcon :icon="['fas', 'check']" />
+          <button class="btn-primary" :disabled="isSubmitting" @click="submitEdit">
+            <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : 'check']" :spin="isSubmitting" />
             Valider
           </button>
         </div>
@@ -219,7 +219,11 @@ const cancelEdit = () => {
  * Note : Côté backend, cela ne modifie pas la BOM actuelle mais en crée une nouvelle (versioning)
  * et désactive l'ancienne.
  */
+const isSubmitting = ref(false)
+
 const submitEdit = async () => {
+  // Anti double-clic : un double-submit créait deux remplacements de BOM
+  if (isSubmitting.value) return
   try {
     if (!editForm.value.version) return toast.error('Version obligatoire')
     // Vérifier qu'aucune pièce n'est vide
@@ -250,6 +254,7 @@ const submitEdit = async () => {
       version: editForm.value.version,
       items: editForm.value.items.map((i) => ({ sparePart: i.sparePart, quantity: i.quantity })),
     }
+    isSubmitting.value = true
     const newBom = await replaceBOM(bom.value._id, payload)
     isEditing.value = false
     toast.success('BOM mise à jour')
@@ -257,6 +262,8 @@ const submitEdit = async () => {
     router.push(`/admin/bom/${newBom._id}`)
   } catch (err) {
     toast.error(err.response?.data?.message || 'Erreur')
+  } finally {
+    isSubmitting.value = false
   }
 }
 /**

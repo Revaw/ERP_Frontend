@@ -147,8 +147,8 @@
 
         <div class="modal__footer">
           <button type="button" class="btn-secondary" @click="closeModal">Annuler</button>
-          <button type="submit" class="btn-primary" @click="saveForm">
-            <FontAwesomeIcon :icon="['fas', 'check']" />
+          <button type="submit" class="btn-primary" :disabled="isSubmitting" @click="saveForm">
+            <FontAwesomeIcon :icon="['fas', isSubmitting ? 'spinner' : 'check']" :spin="isSubmitting" />
             Créer
           </button>
         </div>
@@ -262,14 +262,22 @@ const formatBatteryType = () => {
  * @description Envoie la nouvelle BOM au backend.
  * Si une BOM active existe déjà pour ce couple Type/Lieu, le backend renverra une erreur (409).
  */
+const isSubmitting = ref(false)
+
 const saveForm = async () => {
+  // Anti double-clic : un double-submit créait deux BOM en chaîne
+  if (isSubmitting.value) return
+  isSubmitting.value = true
   try {
     await createBOM(form.value)
     // Rechargement de la liste après succès
     boms.value = await getAllBOMs()
+    toast.success('BOM créée')
     closeModal()
   } catch (err) {
     toast.error(err.response?.data?.message || 'Erreur création BOM')
+  } finally {
+    isSubmitting.value = false
   }
 }
 /**
