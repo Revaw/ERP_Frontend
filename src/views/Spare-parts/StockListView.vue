@@ -79,14 +79,14 @@
           </thead>
           <tbody>
             <tr v-if="filteredStocks.length === 0 && searchQuery" class="empty-row">
-              <td colspan="4" class="empty-state">
+              <td :colspan="authStore.isAdmin ? 5 : 4" class="empty-state">
                 Aucune pièce ne correspond à « {{ searchQuery }} »
               </td>
             </tr>
             <tr
               v-for="stock in filteredStocks"
               :key="stock.sku"
-              :class="{ 'row-critical': stock.quantity <= stock.criticalStock }"
+              :class="{ 'row-critical': isCritical(stock) }"
             >
               <td data-label="Référence">
                 <!-- nom et sku -->
@@ -95,7 +95,7 @@
               </td>
               <!-- quantité -->
               <td data-label="Quantité">
-                <span class="qty-badge" :class="{ 'qty-badge--critical': stock.quantity <= stock.criticalStock }">
+                <span class="qty-badge" :class="{ 'qty-badge--critical': isCritical(stock) }">
                   {{ stock.quantity }} {{ stock.unit || 'pce' }}
                 </span>
               </td>
@@ -212,6 +212,16 @@ const loading = ref(true) // Indicateur de chargement
 const searchQuery = ref('')
 const sortDir = ref('asc')
 
+/**
+ * Une pièce n'est « critique » que si un seuil est DÉFINI. Avant :
+ * `qty <= null` vaut `qty <= 0` → une pièce à 0 sans seuil était comptée
+ * et surlignée critique alors que sa colonne seuil affichait « - ».
+ */
+const isCritical = (stock) =>
+  stock.criticalStock != null &&
+  stock.criticalStock > 0 &&
+  stock.quantity <= stock.criticalStock
+
 function toggleSort() {
   sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
 }
@@ -232,7 +242,7 @@ const filteredStocks = computed(() => {
 
 // Nombre de pièces en stock critique
 const criticalCount = computed(() => {
-  return stocks.value.filter((s) => s.quantity <= s.criticalStock).length
+  return stocks.value.filter((s) => isCritical(s)).length
 })
 
 /**

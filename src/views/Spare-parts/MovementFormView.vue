@@ -143,9 +143,19 @@
           <option v-if="mode === 'out'" value="manual">Sortie ponctuelle / manuelle</option>
           <option v-if="mode === 'transfer'" value="manual">Transfert ponctuel / manuel</option>
           <option v-if="mode === 'out'" value="sav_replacement">Remplacement SAV</option>
-          <option value="inventory_adjustment">Ajustement / correctif inventaire</option>
+          <!-- Pas sur un transfert : déplacer du stock n'est pas un inventaire -->
+          <option v-if="mode !== 'transfer'" value="inventory_adjustment">
+            Ajustement / correctif inventaire
+          </option>
         </select>
       </div>
+
+      <!-- Stock actuel de la pièce dans l'emplacement d'origine : l'opérateur
+           sortait « 50 » à l'aveugle et découvrait le stock négatif après -->
+      <p v-if="availableStock !== null" class="stock-hint">
+        Stock actuel de {{ form.sku }} à {{ stockHintLocation }} :
+        <strong>{{ availableStock }}</strong>
+      </p>
 
       <!-- Stock critique, optionnel -->
       <div class="form-group" v-if="mode === 'in' || mode === 'out'">
@@ -227,7 +237,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useToastStore } from '@/stores/toast'
 // Services API
 import { getAllSpareParts } from '@/services/spareParts.js'
-import { createMovement, getRecentMovements } from '@/services/stock.js'
+import { createMovement, getRecentMovements, getFilteredStocks } from '@/services/stock.js'
 import { getAllLocations } from '@/services/locations.js'
 // Utils
 import { formatDate } from '@/utils/formatDate.js'
@@ -259,6 +269,29 @@ const form = ref({
   location: '', // Utilisé pour Entrée/Sortie simple
   from_location: '', // Utilisé pour Transfert (Source)
   to_location: '', // Utilisé pour Transfert (Destination)
+})
+
+// --- STOCK ACTUEL (indication) ---
+// Cache { locationCode: { sku: quantité } } pour ne pas re-requêter à chaque frappe
+const stockCache = ref({})
+const stockHintLocation = computed(() =>
+  mode.value === 'transfer' ? form.value.from_location : form.value.location,
+)
+const availableStock = computed(() => {
+  const loc = stockHintLocation.value
+  if (!form.value.sku || !loc) return null
+  const byLoc = stockCache.value[loc]
+  if (!byLoc) return null
+  return byLoc[form.value.sku] ?? 0
+})
+watch(stockHintLocation, async (loc) => {
+  if (!loc || stockCache.value[loc]) return
+  try {
+    const stocks = await getFilteredStocks(loc)
+    stockCache.value[loc] = Object.fromEntries(stocks.map((s) => [s.sku, s.quantity]))
+  } catch {
+    // Indication best-effort : pas de toast, le backend reste le juge
+  }
 })
 
 // --- LOGIQUE MÉTIER ---
@@ -323,6 +356,7 @@ const handleSubmit = async () => {
     })
     // 5. Feedback et Nettoyage
     toast.success('Mouvement enregistré avec succès !')
+    stockCache.value = {} // le stock vient de changer : invalider l'indication
     setMode(mode.value) // Reset le formulaire en gardant le mode
     await loadRecentMovements()
   } catch (err) {
@@ -368,6 +402,12 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+.stock-hint {
+  margin: 0 0 $spacing-3;
+  font-size: $font-size-sm;
+  color: var(--text-secondary);
+}
+
 // Sélecteur de mode
 .mode-selector {
   display: grid;

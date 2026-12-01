@@ -78,7 +78,8 @@
               <tr>
                 <th>SKU - Nom</th>
                 <th>Quantité</th>
-                <th>Dernier prix</th>
+                <!-- C'est le prix de la LIGNE (qté × dernier prix), pas le prix unitaire -->
+                <th>Coût de ligne</th>
                 <th v-if="isEditing" class="col-action"></th>
               </tr>
             </thead>
@@ -110,8 +111,12 @@
                   <span v-else class="qty-badge">{{ item.quantity }}</span>
                 </td>
 
-                <td data-label="Dernier prix">
-                  <span class="price-value"> {{ item.totalLinePrice }} € </span>
+                <td data-label="Coût de ligne">
+                  <!-- ?? : en mode édition les lignes reconstruites n'ont pas ce
+                       champ, la cellule affichait un « € » orphelin -->
+                  <span class="price-value">
+                    {{ item.totalLinePrice != null ? `${item.totalLinePrice} €` : '—' }}
+                  </span>
                 </td>
 
                 <td v-if="isEditing" class="col-action">
@@ -278,7 +283,6 @@ const loadData = async () => {
     const [allBoms, allParts] = await Promise.all([getAllBOMs(), getAllSpareParts()])
     bom.value = allBoms.find((b) => b._id === route.params.id)
     spareParts.value = allParts
-    console.log('bom.value', bom.value)
   } catch {
     toast.error('Erreur lors du chargement des données')
   }

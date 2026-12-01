@@ -171,6 +171,15 @@ const handleSubmit = () => {
     partsError.value = `« ${orphan.query.trim()} » n'est pas une pièce sélectionnée : choisissez-la dans la liste, ou videz le champ.`
     return
   }
+  // Pièce sélectionnée mais quantité vidée/invalide : bloquer aussi (elle
+  // était silencieusement ignorée — même classe d'oubli que la pièce non cliquée)
+  const badQty = savParts.value.find(
+    (p) => p.sku && (!Number.isInteger(Number(p.qty)) || Number(p.qty) < 1),
+  )
+  if (badQty) {
+    partsError.value = `Quantité manquante ou invalide pour « ${badQty.query || badQty.sku} » : nombre entier ≥ 1, ou supprimez la ligne.`
+    return
+  }
   partsError.value = ''
 
   // Nettoyage des pièces vides
