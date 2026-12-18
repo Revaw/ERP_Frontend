@@ -1,10 +1,13 @@
 # Guide de mise a jour - Revaw ERP
 
 Depuis la v0.5.1, **GitHub Releases n'est plus utilise pour distribuer les mises
-a jour** : tous les clients installes checkent desormais
-`https://ota.revaw.fr/erp/latest.json` (notre VPS). Publier une mise a jour se
-resume a : build local + `scp` vers le VPS. Pas de release GitHub, pas de tag
-`vX.Y.Z` a creer sur GitHub.
+a jour**. Depuis la **v0.9.0** (sortie de Render, 18/12/2026), les clients
+checkent `https://erp-update.revaw.fr/latest.json` (VPS apps,
+`/var/www/erp-update/`), avec `https://ota.revaw.fr/erp/latest.json` en secours.
+Les versions **0.8.x et anterieures** ne connaissent que l'ancienne adresse
+`ota.revaw.fr/erp/` : voir « Publication de transition v0.9.0 » plus bas.
+Publier une mise a jour se resume a : build local + `scp` vers le VPS. Pas de
+release GitHub, pas de tag `vX.Y.Z` a creer sur GitHub.
 
 > Rappel important : rien de tout ca n'est automatique. Pousser sur `main` ne
 > declenche aucun build ni aucun upload — c'est un git push classique, pour la
@@ -56,16 +59,18 @@ git push
 > `createUpdaterArtifacts` du tauri.conf.json) : plus d'etape de signature
 > manuelle, et il est impossible de signer un exe d'un autre build.
 
-> ⚠️ **Verifie AVANT de builder** qu'un fichier `.env.production` existe a la
-> racine (avec le point au debut — pas `env.production`), avec la bonne
-> `VITE_API_URL`. Sans lui, le build embarque silencieusement
-> `http://localhost:3000` comme backend (aucune erreur au build, juste une app
-> qui ne se connecte a rien une fois installee — vecu le 17/09/2026 sur la
-> v0.5.0, corrige en v0.5.1). Verification rapide apres build :
+> ⚠️ **API du backend** : `VITE_API_URL=https://erp-api.revaw.fr` dans
+> `.env.production` ou `.env` a la racine (fichiers hors git). Depuis la v0.9.0,
+> **le build refuse de se lancer** si cette valeur est absente ou differente
+> (garde-fou dans `vite.config.js`) : plus de risque d'embarquer
+> `localhost:3000` (vecu sur la v0.5.0 le 17/09/2026) ni l'ancienne API Render.
+> Verification apres build (les deux doivent ne rien renvoyer) :
 > ```powershell
 > Select-String -Path "dist\assets\*.js" -Pattern "localhost:3000"
+> Select-String -Path "dist\assets\*.js" -Pattern "onrender\.com"
 > ```
-> Si ca remonte un resultat, le mauvais backend est embarque : ne PAS publier.
+> (Chercher `onrender.com` et non `onrender` : la librairie PDF contient
+> `onrendered`, sans rapport.)
 
 Dans le terminal, definir la cle puis builder :
 
@@ -99,7 +104,7 @@ Edite `latest.json` a la racine :
   "pub_date": "2026-01-01T12:00:00Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://ota.revaw.fr/erp/Revaw.ERP_X.Y.Z_x64-setup.exe",
+      "url": "https://erp-update.revaw.fr/Revaw.ERP_X.Y.Z_x64-setup.exe",
       "signature": "COLLER ICI LE CONTENU DU FICHIER .sig"
     }
   }
@@ -111,19 +116,19 @@ Edite `latest.json` a la racine :
 > Ne PAS le generer avec `Out-File`/`>` en PowerShell 5.1 (qui ajoutent un BOM) —
 > l'editer dans VS Code (encodage "UTF-8" affiche en bas a droite, pas "UTF-8 with BOM").
 
-### 6. Uploader sur le VPS (ota.revaw.fr) — remplace la release GitHub
+### 6. Uploader sur le VPS (erp-update.revaw.fr) — remplace la release GitHub
 
-Depuis la v0.5.1, c'est la **seule** etape de publication : plus de release
-GitHub a creer. Le dossier `/var/www/ota/erp/` sur le VPS est deja servi en
-HTTPS par nginx (meme vhost que les firmwares OTA tapis/multibat) et writable
-par l'utilisateur `revaw` sans sudo.
+C'est la **seule** etape de publication : plus de release GitHub a creer. Le
+dossier `/var/www/erp-update/` du VPS apps est servi en HTTPS par nginx (site
+`erp-update.revaw.fr`, a part des firmwares OTA des appareils) et writable par
+l'utilisateur `revaw` sans sudo.
 
 Renomme le fichier local (espaces -> points) **au moment du scp**, pour que le
 nom deploye corresponde exactement a l'`url` mise dans `latest.json` :
 
 ```powershell
-scp "src-tauri\target\release\bundle\nsis\Revaw ERP_X.Y.Z_x64-setup.exe" revaw@217.182.206.178:/var/www/ota/erp/Revaw.ERP_X.Y.Z_x64-setup.exe
-scp latest.json revaw@217.182.206.178:/var/www/ota/erp/latest.json
+scp "src-tauri\target\release\bundle\nsis\Revaw ERP_X.Y.Z_x64-setup.exe" revaw@217.182.206.178:/var/www/erp-update/Revaw.ERP_X.Y.Z_x64-setup.exe
+scp latest.json revaw@217.182.206.178:/var/www/erp-update/latest.json
 ```
 
 > `latest.json` local (racine du projet) sert uniquement de brouillon de
@@ -132,13 +137,13 @@ scp latest.json revaw@217.182.206.178:/var/www/ota/erp/latest.json
 > precedentes restent dans le dossier sans gener (inoffensifs, juste pas
 > references par le `latest.json` courant) ; tu peux les supprimer de temps
 > en temps si tu veux faire le menage (`ssh revaw@217.182.206.178 "rm
-> /var/www/ota/erp/Revaw.ERP_ANCIENNE-VERSION_x64-setup.exe"`).
+> /var/www/erp-update/Revaw.ERP_ANCIENNE-VERSION_x64-setup.exe"`).
 
 ### 7. Verifier
 
 ```powershell
-curl.exe -s https://ota.revaw.fr/erp/latest.json
-curl.exe -sI https://ota.revaw.fr/erp/Revaw.ERP_X.Y.Z_x64-setup.exe
+curl.exe -s https://erp-update.revaw.fr/latest.json
+curl.exe -sI https://erp-update.revaw.fr/Revaw.ERP_X.Y.Z_x64-setup.exe
 ```
 
 Confirme que le `version` dans le JSON est bien la nouvelle, et que le `curl -I`
@@ -164,10 +169,45 @@ de dialogue au lancement de l'app leur proposant la mise a jour.
   mettre a jour manuellement (reinstaller un exe recent), soit repasser
   ponctuellement par une release GitHub comme bascule — mais ce n'est plus le
   fonctionnement normal.
-- Acces VPS : `ssh revaw@217.182.206.178` (cle SSH dediee ajoutee le 17/09/2026,
-  pas de sudo sans mot de passe sur ce compte). Domaine `ota.revaw.fr`, certificat
-  Let's Encrypt gere par Certbot. Config nginx : `/etc/nginx/sites-available/ota.revaw.fr`.
+- Acces VPS : `ssh revaw@217.182.206.178` (pas de sudo sans mot de passe sur ce
+  compte). Domaine `erp-update.revaw.fr`, certificat Let's Encrypt gere par
+  Certbot. Config nginx : `/etc/nginx/sites-available/erp-update.revaw.fr`
+  (source : `deploy/nginx-erp-update.conf`, installe par `deploy/setup-erp-update.sh`).
+- `ota.revaw.fr` (dossier `/var/www/ota/`) est desormais reserve aux firmwares
+  des appareils (MultiBAT, tapis) et va demenager sur le VPS devices : ne plus y
+  publier l'ERP, sauf la publication de transition ci-dessous.
 - Prerequis machine de build (Windows) : Rust/Cargo + MSVC Build Tools
   ("Developpement Desktop en C++") installes, et **Smart App Control desactive**
   (sinon il bloque l'execution des build scripts Rust non signes). A verifier
   une fois par machine de dev, pas a chaque release.
+
+---
+
+## Publication de transition v0.9.0 (sortie de Render, une seule fois)
+
+Les postes en **v0.8.1 et anterieures** cherchent leur mise a jour sur
+`https://ota.revaw.fr/erp/latest.json` (adresse compilee dans l'appli) et
+appellent l'API Render. C'est par cette ancienne adresse qu'ils recevront la
+v0.9.0, qui les fait passer sur `erp-api.revaw.fr` et `erp-update.revaw.fr`.
+
+1. Etapes 1 a 5 normales. Dans `latest.json`, l'`url` pointe vers
+   `https://erp-update.revaw.fr/Revaw.ERP_0.9.0_x64-setup.exe`.
+2. Etape 6 normale : installateur **et** `latest.json` dans `/var/www/erp-update/`.
+3. **En plus, une seule fois** : copier le **meme** `latest.json` dans l'ancien
+   dossier, pour que les v0.8.x le trouvent. L'installateur n'y va pas : l'`url`
+   les envoie le telecharger sur `erp-update`.
+   ```powershell
+   scp latest.json revaw@217.182.206.178:/var/www/ota/erp/latest.json
+   ```
+   ⚠️ `/var/www/ota/` est la zone du chantier OTA des appareils : **prevenir le
+   collegue avant**, et lui demander de garder `ota.revaw.fr/erp/latest.json` en
+   ligne (meme apres son demenagement) tant que tous les postes ne sont pas en 0.9.0.
+4. Verifier :
+   ```powershell
+   curl.exe -s https://erp-update.revaw.fr/latest.json
+   curl.exe -s https://ota.revaw.fr/erp/latest.json
+   curl.exe -sI https://erp-update.revaw.fr/Revaw.ERP_0.9.0_x64-setup.exe
+   ```
+   Les deux JSON doivent etre identiques (`"version": "0.9.0"`).
+5. Suivre la bascule poste par poste (version affichee dans l'appli). Quand plus
+   aucun poste n'appelle Render (logs Render), l'ancien dossier peut etre oublie.

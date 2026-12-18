@@ -35,7 +35,7 @@ src/
 ├── stores/            # auth (token/rôle/scopes), theme (clair/sombre), toast
 ├── services/          # Un fichier par domaine d'API : batteries, sav, spareParts,
 │                      # stock, bom, locations, clients, modele, versions, users,
-│                      # devices, heatingPads (lien multibat-interface)
+│                      # devices, heatingPads (lien graphes-devices)
 ├── views/             # Pages (voir liste ci-dessous) : racine, Batterie-views/,
 │                      # Spare-parts/, Admin/
 ├── components/
@@ -79,12 +79,13 @@ Lint / format : `npm run lint`, `npm run format`.
 
 Le build de production (`npm run tauri:build`) et toute la chaîne de
 publication (signature intégrée, `latest.json`, upload sur le VPS
-`ota.revaw.fr`) sont documentés dans **[MAJ.md](./MAJ.md)**. Au lancement,
+`erp-update.revaw.fr`) sont documentés dans **[MAJ.md](./MAJ.md)**. Au lancement,
 l'app desktop interroge l'updater Tauri (`App.vue`) et propose la mise à jour
 dans une boîte de dialogue ; en mode web (dev) ce check est sauté.
 
-⚠ Avant un build de prod : un `.env.production` avec la bonne `VITE_API_URL`
-doit exister à la racine, sinon le build embarque `localhost:3000` (voir MAJ.md).
+⚠ Build de prod : `VITE_API_URL=https://erp-api.revaw.fr` dans `.env.production`
+ou `.env` (hors git). Le build **refuse** de se lancer avec une autre valeur
+(garde-fou dans `vite.config.js`, voir MAJ.md).
 
 ## Rôles et accès (tels que le front les gère)
 

@@ -113,7 +113,7 @@
                 v-for="pad in tapisPads"
                 :key="pad.deviceId"
                 class="info-row__link"
-                :title="`Voir ce tapis sur multibat-interface (dernier status : ${formatDate(pad.last_status_at)})`"
+                :title="`Voir ce tapis sur graphes-devices (dernier status : ${formatDate(pad.last_status_at)})`"
                 @click="openTapis(pad.deviceId)"
               >
                 {{ pad.deviceId }}
@@ -474,7 +474,7 @@ const fetchTechnicalDetails = async () => {
 // [] = aucun tapis ne signale cette batterie, sinon liste des tapis
 const tapisPads = ref(null)
 
-/** Ouvre la page du tapis sur multibat-interface (navigateur externe en Tauri). */
+/** Ouvre la page du tapis sur graphes-devices (navigateur externe en Tauri). */
 const openTapis = async (mac) => {
   const url = `${MULTIBAT_UI_BASE}/heating-pad/${mac}`
   if (isTauri()) {

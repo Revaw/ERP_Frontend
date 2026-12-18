@@ -3,8 +3,12 @@ import { API_BASE_URL } from '@/config/api.js'
 
 const API_URL = `${API_BASE_URL}/heating-pads`
 
-/** Base des liens vers l'interface de visualisation des tapis (multibat-interface). */
-export const MULTIBAT_UI_BASE = 'https://multibat-interface.onrender.com/index.html#'
+/**
+ * Base des liens vers l'interface de visualisation des appareils (graphes-devices,
+ * ex multibat-interface sur Render). Routeur en hash : garder « /index.html# ».
+ * Utilisée par « Voir ce tapis » (fiche batterie) et le bouton graphes (page Devices).
+ */
+export const MULTIBAT_UI_BASE = 'https://graphes-devices.revaw.fr/index.html#'
 
 /**
  * Tapis dont le dernier status annonce ce serial de batterie.
