@@ -80,6 +80,17 @@ export async function getSavBatteries() {
   }
 }
 
+// Répartition du parc complet : par statut dérivé et par modèle (camemberts)
+export async function getParcStats() {
+  try {
+    const res = await axios.get(`${API_URL}/stats/parc`)
+    return res.data
+  } catch (err) {
+    console.error('Erreur API getParcStats:', err)
+    throw err
+  }
+}
+
 // Recupere les stats mensuelles (stock + expéditions par mois)
 export async function getMonthlyStats() {
   try {
