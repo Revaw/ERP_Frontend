@@ -332,8 +332,9 @@
               Comptes d'accès aux données
             </h3>
             <p class="card__subtitle">
-              Logins rattachés à ce client (tenantId "{{ client.slug }}") — accès à l'interface
-              MultiBat, limité à ses devices. Un client peut exister sans aucun compte.
+              Comptes « Accès graphes » liés à ce client ("{{ client.slug }}") : rattachés à sa
+              fiche, ou autorisés à voir ses devices dans l'interface de supervision.
+              Un client peut exister sans aucun compte.
             </p>
           </div>
           <!-- Masqué si client inactif : le backend refuse un compte sur un tenant inactif -->
@@ -348,6 +349,7 @@
             <tr>
               <th>Identifiant</th>
               <th>Rôle</th>
+              <th>Lien</th>
               <th>Statut</th>
               <th>Créé le</th>
             </tr>
@@ -355,7 +357,8 @@
           <tbody>
             <tr v-for="a in accounts" :key="a._id">
               <td data-label="Identifiant">{{ a.username }}</td>
-              <td data-label="Rôle">{{ a.role }}</td>
+              <td data-label="Rôle">{{ a.role === 'graph_user' ? 'Accès graphes' : a.role }}</td>
+              <td data-label="Lien">{{ accountLink(a) }}</td>
               <td data-label="Statut">
                 <span
                   :class="['status-badge', a.isActive !== false ? 'status-badge--active' : 'status-badge--inactive']"
@@ -627,6 +630,18 @@ const saveNotes = async () => {
 // Redirige vers la gestion utilisateurs avec le tenant pré-rempli
 const goCreateAccount = () => {
   router.push({ path: '/admin/users', query: { create: '1', tenant: client.value.slug } })
+}
+
+// Nature du lien compte ↔ client : rattaché à la fiche (clientSlug), autorisé
+// sur ses devices (grant deviceAccess.tenants), ou les deux.
+const accountLink = (a) => {
+  const slug = client.value?.slug
+  const attached = a.clientSlug === slug
+  const granted = a.deviceAccess?.tenants?.includes(slug)
+  if (attached && granted) return 'Rattaché + accès devices'
+  if (attached) return 'Rattaché'
+  if (granted) return 'Accès devices'
+  return '—'
 }
 
 onMounted(load)

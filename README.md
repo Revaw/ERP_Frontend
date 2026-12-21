@@ -90,8 +90,9 @@ ou `.env` (hors git). Le build **refuse** de se lancer avec une autre valeur
 ## Rôles et accès (tels que le front les gère)
 
 - **Connexion** : le login exige le scope `ERP_USER` (store `auth`) ; un compte
-  sans ce scope est rejeté avec « réservé au portail prestataire ». Un mot de
-  passe temporaire force le passage par `/change-password` (guard du router).
+  sans ce scope (rôle `graph_user` « Accès graphes », réservé à l'interface de
+  supervision) est rejeté. Un mot de passe temporaire force le passage par
+  `/change-password` (guard du router).
 - **`isAdmin`** = rôle `superadmin` ou `moderator` : édition des pièces,
   mouvements de stock, inventaire, BOM, locations, actions batterie (test,
   annulation, garantie, version), interventions SAV, configuration des devices.
@@ -103,8 +104,10 @@ ou `.env` (hors git). Le build **refuse** de se lancer avec une autre valeur
   masque les boutons d'édition, le backend fait autorité.
 
 Rôles proposés à la création d'un utilisateur (`AdminUsersView`) : `user`,
-`moderator`, `superadmin`, `external_provider` (compte rattaché à un client /
-tenant, pour l'accès aux données devices).
+`moderator`, `superadmin`, `graph_user` (« Accès graphes » : compte externe
+rattaché à une fiche client et limité à l'interface de supervision ; ses
+devices visibles se cochent dans la modale — par client entier, grant
+dynamique, ou device par device, composant `DeviceAccessPicker`).
 
 ## Les vues (cf. `src/router/index.js`)
 

@@ -22,7 +22,8 @@ export async function getClientBySlug(slug) {
 /**
  * Créer un client.
  * ⚠️ Le slug est définitif : c'est la clé de jointure avec Battery.client,
- * User.tenantId et Device.tenantId (+ la liste clients de l'UI atelier).
+ * User.clientSlug / deviceAccess.tenants et Device.tenantId
+ * (+ la liste clients de l'UI atelier).
  */
 export async function createClient(data) {
   const res = await axios.post(API_URL, data)
