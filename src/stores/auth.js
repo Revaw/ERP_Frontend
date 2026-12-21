@@ -41,8 +41,9 @@ export const useAuthStore = defineStore('auth', () => {
       const res = await axios.post(`${API_URL}/login`, credentials)
       const data = res.data
       // Si tu es sur l'app ERP, on rejette ceux qui n'ont pas le scope ERP_USER
+      // (ex. compte « Accès graphes » : interface de supervision uniquement)
       if (!data.scopes || !data.scopes.includes('ERP_USER')) {
-        throw new Error('Accès refusé : Ce compte est réservé au portail prestataire.')
+        throw new Error("Accès refusé : ce compte n'a pas accès à l'ERP (compte Accès graphes).")
       }
       // Mise à jour du state
       token.value = res.data.token

@@ -18,6 +18,16 @@ export async function updateDevice(mac, data) {
   return res.data
 }
 
+/**
+ * Registre ERP complet en version légère (mac, label, type, tenantId) —
+ * alimente le sélecteur de devices des comptes « Accès graphes ».
+ * Réservé aux comptes ERP (403 sinon).
+ */
+export async function getDeviceRegistry() {
+  const res = await axios.get(`${API_URL}/registry`)
+  return res.data
+}
+
 export async function getPendingDevices() {
   const res = await axios.get(`${API_URL}/pending`)
   return res.data

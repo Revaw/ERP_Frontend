@@ -16,19 +16,37 @@
         Interface graphique
       </button>
       <ExportExcelButton
-        v-if="devices.length > 0"
+        v-if="rows.length > 0"
         :fetchFn="fetchForExport"
-        filename="devices"
+        :filename="activeTab === 'heatingPad' ? 'tapis' : 'devices'"
         label="Exporter"
         :columns="exportColumns"
       />
+    </div>
+
+    <!-- Onglets MultiBat / Tapis -->
+    <div class="tabs">
+      <button
+        :class="['tab', { 'tab--active': activeTab === 'multibat' }]"
+        @click="switchTab('multibat')"
+      >
+        <FontAwesomeIcon :icon="['fas', 'microchip']" />
+        MultiBat
+      </button>
+      <button
+        :class="['tab', { 'tab--active': activeTab === 'heatingPad' }]"
+        @click="switchTab('heatingPad')"
+      >
+        <FontAwesomeIcon :icon="['fas', 'heart-pulse']" />
+        Tapis chauffants
+      </button>
     </div>
 
     <!-- Stats -->
     <div class="stats-bar">
       <div class="stat-item">
         <FontAwesomeIcon :icon="['fas', 'microchip']" />
-        <span class="stat-item__value">{{ devices.length }}</span>
+        <span class="stat-item__value">{{ rows.length }}</span>
         <span class="stat-item__label">Total</span>
       </div>
       <div class="stat-item">
@@ -50,7 +68,7 @@
     <div v-else-if="error" class="error-state">
       <FontAwesomeIcon :icon="['fas', 'circle-exclamation']" />
       <p>{{ error }}</p>
-      <button class="btn-secondary" @click="load">Réessayer</button>
+      <button class="btn-secondary" @click="reloadActive">Réessayer</button>
     </div>
 
     <!-- Tableau -->
@@ -68,7 +86,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="device in devices" :key="device.deviceId">
+          <tr v-for="device in rows" :key="device.deviceId">
             <td data-label="Statut">
               <span
                 :class="[
@@ -83,7 +101,7 @@
               {{ device.registry?.label || '—' }}
             </td>
             <td data-label="MAC" class="mac-cell">{{ device.deviceId }}</td>
-            <td data-label="Type">{{ device.registry?.type || '—' }}</td>
+            <td data-label="Type">{{ device.registry?.type || defaultType }}</td>
             <td data-label="Tenant">
               <span v-if="device.registry?.tenantId" class="tenant-tag">
                 {{ device.registry.tenantId }}
@@ -91,7 +109,7 @@
               <span v-else class="text-muted">—</span>
             </td>
             <td data-label="Dernière activité" class="text-muted">
-              {{ formatDate(device.receivedAt) }}
+              {{ formatDate(lastActivity(device)) }}
             </td>
             <td data-label="Actions" class="actions-cell">
               <template v-if="authStore.isAdmin">
@@ -115,8 +133,10 @@
               <span v-else class="text-muted">—</span>
             </td>
           </tr>
-          <tr v-if="devices.length === 0">
-            <td colspan="7" class="empty-state">Aucun device détecté.</td>
+          <tr v-if="rows.length === 0">
+            <td colspan="7" class="empty-state">
+              {{ activeTab === 'heatingPad' ? 'Aucun tapis détecté.' : 'Aucun device détecté.' }}
+            </td>
           </tr>
         </tbody>
       </table>
@@ -135,13 +155,16 @@
         </div>
         <div class="form-group">
           <label>Type</label>
-          <!-- Figé : cet onglet ne gère que les armoires. Les tapis s'identifient
-               tout seuls (battery_sn) et ne s'enregistrent pas à la main. -->
-          <input value="MultiBat" disabled />
+          <!-- Figé : le type vient de l'onglet (et du broker, qui fait foi via
+               le verrou anti-croisement backend) — jamais saisi à la main. -->
+          <input :value="form.type === 'heatingPad' ? 'Tapis chauffant' : 'MultiBat'" disabled />
         </div>
         <div class="form-group">
           <label>Label</label>
-          <input v-model="form.label" placeholder="Ex : MultiBat Entrepôt A" />
+          <input
+            v-model="form.label"
+            :placeholder="form.type === 'heatingPad' ? 'Ex : Tapis Julien garage' : 'Ex : MultiBat Entrepôt A'"
+          />
         </div>
         <div class="form-group">
           <label>Tenant <span class="form-optional">(optionnel)</span></label>
@@ -186,7 +209,7 @@ import { useAuthStore } from '@/stores/auth.js'
 import { isTauri } from '@/utils/tauri'
 import { getAllDevices, registerDevice, updateDevice } from '@/services/devices.js'
 import { getAllClients } from '@/services/clients.js'
-import { MULTIBAT_UI_BASE } from '@/services/heatingPads.js'
+import { MULTIBAT_UI_BASE, getAllHeatingPads } from '@/services/heatingPads.js'
 import Modal from '@/components/ui/Modal.vue'
 import Loader from '@/components/ui/Loader.vue'
 import ExportExcelButton from '@/components/ui/ExportExcelButton.vue'
@@ -195,9 +218,36 @@ const toast = useToastStore()
 const authStore = useAuthStore()
 
 const devices = ref([])
+const pads = ref([])
+const padsLoaded = ref(false)
 const loading = ref(false)
 const error = ref(null)
 const saving = ref(false)
+
+// Onglet actif : 'multibat' | 'heatingPad' (= Device.type côté backend).
+// Les tapis sont chargés paresseusement au premier passage sur l'onglet :
+// même page, deux sources (GET /devices pour les armoires, GET /heating-pads
+// pour les tapis — ils ne publient pas dans mqtt_logs).
+const activeTab = ref('multibat')
+
+const rows = computed(() => (activeTab.value === 'heatingPad' ? pads.value : devices.value))
+const defaultType = computed(() => (activeTab.value === 'heatingPad' ? 'heatingPad' : '—'))
+
+// Dernière activité : receivedAt (multibat, dernier snapshot mqtt) ou
+// last_seen (tapis, collection devices du broker), repli sur le dernier log.
+const lastActivity = (d) => d.receivedAt || d.last_seen || d.lastLog?.receivedAt || null
+
+function switchTab(tab) {
+  activeTab.value = tab
+  if (tab === 'heatingPad' && !padsLoaded.value) loadPads()
+}
+
+// Recharge la liste de l'onglet ACTIF : utilisé par « Réessayer » et après
+// une sauvegarde — recharger l'autre liste laisserait l'onglet courant
+// afficher un état périmé (tapis toujours « Non configuré » après config).
+function reloadActive() {
+  return activeTab.value === 'heatingPad' ? loadPads() : load()
+}
 
 const isModalOpen = ref(false)
 const isEditing = ref(false)
@@ -214,8 +264,8 @@ const isLegacyTenant = computed(
   () => form.value.tenantId && !clientsList.value.some((c) => c.slug === form.value.tenantId),
 )
 
-const registeredCount = computed(() => devices.value.filter((d) => d.registered).length)
-const unregisteredCount = computed(() => devices.value.filter((d) => !d.registered).length)
+const registeredCount = computed(() => rows.value.filter((d) => d.registered).length)
+const unregisteredCount = computed(() => rows.value.filter((d) => !d.registered).length)
 
 async function load() {
   loading.value = true
@@ -229,9 +279,22 @@ async function load() {
   }
 }
 
+async function loadPads() {
+  loading.value = true
+  error.value = null
+  try {
+    pads.value = await getAllHeatingPads()
+    padsLoaded.value = true
+  } catch (err) {
+    error.value = err.response?.data?.message || 'Impossible de charger les tapis'
+  } finally {
+    loading.value = false
+  }
+}
+
 function openRegister(device) {
   isEditing.value = false
-  form.value = { mac: device.deviceId, type: 'multibat', label: '', tenantId: '', notes: '' }
+  form.value = { mac: device.deviceId, type: activeTab.value, label: '', tenantId: '', notes: '' }
   // Filet : si le chargement initial du référentiel a échoué, on retente
   if (clientsList.value.length === 0) loadClients()
   isModalOpen.value = true
@@ -241,8 +304,8 @@ function openEdit(device) {
   isEditing.value = true
   form.value = {
     mac: device.deviceId,
-    // Toujours multibat : la liste ne montre que des armoires
-    type: 'multibat',
+    // Le type enregistré fait foi, repli sur l'onglet courant
+    type: device.registry?.type || activeTab.value,
     label: device.registry?.label || '',
     tenantId: device.registry?.tenantId || '',
     notes: device.registry?.notes || '',
@@ -272,7 +335,7 @@ async function saveForm() {
       toast.success('Device configuré')
     }
     closeModal()
-    await load()
+    await reloadActive()
   } catch (err) {
     toast.error(err.response?.data?.message || "Erreur lors de l'enregistrement")
   } finally {
@@ -293,14 +356,14 @@ function formatDate(iso) {
 
 function fetchForExport() {
   return Promise.resolve(
-    devices.value.map((d) => ({
+    rows.value.map((d) => ({
       mac: d.deviceId,
       statut: d.registered ? 'Configuré' : 'Non configuré',
       label: d.registry?.label || '',
       type: d.registry?.type || '',
       tenant: d.registry?.tenantId || '',
       notes: d.registry?.notes || '',
-      derniere_activite: d.receivedAt || '',
+      derniere_activite: lastActivity(d) || '',
     })),
   )
 }
@@ -331,7 +394,8 @@ onMounted(() => {
 })
 
 const openMultibat = async () => {
-  const url = `${MULTIBAT_UI_BASE}/`
+  // Ouvre l'interface graphes sur l'onglet correspondant
+  const url = `${MULTIBAT_UI_BASE}${activeTab.value === 'heatingPad' ? '/heating-pads' : '/'}`
   if (isTauri()) {
     const { open } = await import('@tauri-apps/plugin-shell')
     open(url)
@@ -342,6 +406,36 @@ const openMultibat = async () => {
 </script>
 
 <style lang="scss" scoped>
+.tabs {
+  display: flex;
+  gap: $spacing-2;
+  margin-bottom: $spacing-4;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-2;
+  padding: $spacing-2 $spacing-4;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  font-size: $font-size-sm;
+  font-weight: $font-weight-semibold;
+  color: var(--text-secondary);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+
+  &--active {
+    color: var(--revaw-primary);
+    border-bottom-color: var(--revaw-primary);
+  }
+}
+
 .actions-bar {
   display: flex;
   justify-content: flex-end;

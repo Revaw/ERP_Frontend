@@ -27,7 +27,7 @@
           <tr>
             <th>Utilisateur</th>
             <th>Rôle</th>
-            <th>Tenant</th>
+            <th>Client</th>
             <th>Statut</th>
             <th>Créé le</th>
             <th>Actions</th>
@@ -47,9 +47,12 @@
                 {{ formatRole(user.role) }}
               </span>
             </td>
-            <td data-label="Tenant">
-              <span v-if="user.tenantId" class="tenant-badge">{{ user.tenantId }}</span>
+            <td data-label="Client">
+              <span v-if="user.clientSlug" class="tenant-badge">{{ user.clientSlug }}</span>
               <span v-else class="text-muted">—</span>
+              <div v-if="user.role === 'graph_user'" class="access-summary">
+                {{ accessSummary(user) }}
+              </div>
             </td>
             <td data-label="Statut">
               <span :class="['status-badge', user.isActive === false ? 'status-badge--inactive' : 'status-badge--active']">
@@ -134,34 +137,51 @@
             <option value="user">Utilisateur (Production/Lecture)</option>
             <option value="moderator">Modérateur (Stocks/BOM)</option>
             <option value="superadmin">Super Admin</option>
-            <option value="external_provider">Prestataire Externe</option>
+            <option value="graph_user">Accès graphes (supervision devices, sans accès ERP)</option>
           </select>
         </div>
 
-        <div class="form-group">
-          <label for="tenantId">Client (tenant) <small class="form-hint-inline">— Revaw pour les comptes internes</small></label>
-          <select id="tenantId" v-model="form.tenantId">
-            <option value="">Revaw (interne)</option>
-            <!-- Inactifs listés mais non sélectionnables, SAUF s'ils sont la
-                 valeur courante du compte (rester rattaché doit être possible) -->
-            <option
-              v-for="c in clientsList"
-              :key="c.slug"
-              :value="c.slug"
-              :disabled="!c.isActive && form.tenantId !== c.slug"
-            >
-              {{ c.nom }} ({{ c.slug }}){{ c.isActive ? '' : ' — inactif' }}
-            </option>
-            <!-- Valeur héritée absente du référentiel (ancien tenant libre) -->
-            <option v-if="isLegacyTenant" :value="form.tenantId">
-              {{ form.tenantId }} — hors référentiel
-            </option>
-          </select>
-          <small class="form-hint-inline">
-            Un compte client ne voit que les devices de son tenant. La liste vient du
-            référentiel Clients.
-          </small>
-        </div>
+        <template v-if="form.role === 'graph_user'">
+          <div class="form-group">
+            <label for="clientSlug">
+              Client de rattachement (optionnel)
+              <small class="form-hint-inline">— sa fiche porte les infos contact (tél, adresse)</small>
+            </label>
+            <select id="clientSlug" v-model="form.clientSlug">
+              <option value="">Aucun — compte individuel</option>
+              <!-- Inactifs listés mais non sélectionnables, SAUF s'ils sont la
+                   valeur courante du compte (rester rattaché doit être possible) -->
+              <option
+                v-for="c in clientsList"
+                :key="c.slug"
+                :value="c.slug"
+                :disabled="!c.isActive && form.clientSlug !== c.slug"
+              >
+                {{ c.nom }} ({{ c.slug }}){{ c.isActive ? '' : ' — inactif' }}
+              </option>
+              <!-- Valeur héritée absente du référentiel (ancien tenant libre) -->
+              <option v-if="isLegacyClientSlug" :value="form.clientSlug">
+                {{ form.clientSlug }} — hors référentiel
+              </option>
+            </select>
+            <small class="form-hint-inline">
+              Rattachement d'identité uniquement : il ne donne aucun droit. Les devices
+              visibles sont définis ci-dessous. Un compte individuel (une personne, pas
+              une boîte du référentiel) se crée sans client.
+            </small>
+          </div>
+
+          <div class="form-group">
+            <label>Devices autorisés</label>
+            <p v-if="registryLoading" class="form-hint">Chargement du registre…</p>
+            <DeviceAccessPicker
+              v-else
+              v-model="form.deviceAccess"
+              :devices="registry"
+              :clients="clientsList"
+            />
+          </div>
+        </template>
 
         <div class="form-group" v-if="isEditing">
           <label class="checkbox-label">
@@ -206,18 +226,20 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 //store
 import { useToastStore } from '@/stores/toast'
 // --- SERVICES ---
 import { getAllUsers, createUser, updateUser, deactivateUser, reactivateUser } from '@/services/users.js'
 import { getAllClients } from '@/services/clients.js'
+import { getDeviceRegistry } from '@/services/devices.js'
 // --- UTILS ---
 import { formatDate } from '@/utils/formatDate.js'
 // --- COMPOSANTS UI ---
 import ButtonBack from '@/components/ui/ButtonBack.vue'
 import Modal from '@/components/ui/Modal.vue'
+import DeviceAccessPicker from '@/components/admin/DeviceAccessPicker.vue'
 
 const toast = useToastStore()
 
@@ -225,14 +247,34 @@ const toast = useToastStore()
 const users = ref([])
 const isModalOpen = ref(false)
 const isEditing = ref(false)
-const form = ref({
+const emptyForm = () => ({
   _id: null,
   username: '',
   password: '',
   role: 'user',
-  tenantId: '',
+  clientSlug: '',
+  deviceAccess: { tenants: [], macs: [] },
   isPasswordTemporary: true, // Force le changement de mot de passe à la prochaine connexion
 })
+const form = ref(emptyForm())
+
+// Registre léger des devices (sélecteur d'accès) — chargé à la demande,
+// seulement quand une modale s'ouvre sur un rôle graph_user.
+const registry = ref([])
+const registryLoading = ref(false)
+let registryLoaded = false
+const ensureRegistry = async () => {
+  if (registryLoaded) return
+  registryLoading.value = true
+  try {
+    registry.value = await getDeviceRegistry()
+    registryLoaded = true
+  } catch {
+    toast.error('Erreur chargement du registre des devices')
+  } finally {
+    registryLoading.value = false
+  }
+}
 
 // --- État pour la confirmation de désactivation ---
 const showInactive = ref(false)
@@ -279,7 +321,7 @@ const formatRole = (role) => {
     user: 'Utilisateur',
     moderator: 'Modérateur',
     superadmin: 'Super Admin',
-    external_provider: 'Prestataire',
+    graph_user: 'Accès graphes',
   }
   return roles[role] || role
 }
@@ -289,9 +331,20 @@ const getRoleIcon = (role) => {
     user: ['fas', 'user'],
     moderator: ['fas', 'user-gear'],
     superadmin: ['fas', 'user-shield'],
-    external_provider: ['fas', 'truck-fast'],
+    graph_user: ['fas', 'chart-line'],
   }
   return icons[role] || ['fas', 'user']
+}
+
+// Résumé des droits devices d'un graph_user (colonne Client du tableau)
+const accessSummary = (user) => {
+  const t = user.deviceAccess?.tenants?.length ?? 0
+  const m = user.deviceAccess?.macs?.length ?? 0
+  if (t === 0 && m === 0) return 'aucun device autorisé'
+  const parts = []
+  if (t > 0) parts.push(`${t} client${t > 1 ? 's' : ''} complet${t > 1 ? 's' : ''}`)
+  if (m > 0) parts.push(`${m} device${m > 1 ? 's' : ''}`)
+  return `voit : ${parts.join(' + ')}`
 }
 
 // --- ACTIONS UI ---
@@ -305,23 +358,36 @@ const loadUsers = async () => {
 
 const openAddModal = () => {
   isEditing.value = false
-  form.value = { _id: null, username: '', password: '', role: 'user', tenantId: '', isPasswordTemporary: true }
+  form.value = emptyForm()
   isModalOpen.value = true
 }
 
 const openEditModal = (user) => {
   isEditing.value = true
-  // On clone pour éviter la modif en direct
+  // On clone pour éviter la modif en direct (deviceAccess inclus)
   form.value = {
     _id: user._id,
     username: user.username,
     password: '',
     role: user.role,
-    tenantId: user.tenantId || '',
+    clientSlug: user.clientSlug || '',
+    deviceAccess: {
+      tenants: [...(user.deviceAccess?.tenants ?? [])],
+      macs: [...(user.deviceAccess?.macs ?? [])],
+    },
     isPasswordTemporary: user.isPasswordTemporary,
   }
   isModalOpen.value = true
 }
+
+// Le sélecteur de devices a besoin du registre : chargé dès qu'un formulaire
+// passe (ou s'ouvre) en rôle graph_user.
+watch(
+  () => [isModalOpen.value, form.value.role],
+  ([open, role]) => {
+    if (open && role === 'graph_user') ensureRegistry()
+  },
+)
 
 const closeModal = () => {
   isModalOpen.value = false
@@ -349,11 +415,21 @@ const saveForm = async () => {
     return
   }
 
+  const isGraphUser = form.value.role === 'graph_user'
+
+  // Un rôle interne n'a ni rattachement client ni ACL devices : on nettoie,
+  // utile notamment quand un compte change de rôle.
+  const clientSlug = isGraphUser ? form.value.clientSlug || null : null
+  const deviceAccess = isGraphUser
+    ? form.value.deviceAccess
+    : { tenants: [], macs: [] }
+
   try {
     if (isEditing.value) {
       const payload = {
         role: form.value.role,
-        tenantId: form.value.tenantId || null,
+        clientSlug,
+        deviceAccess,
         isPasswordTemporary: form.value.isPasswordTemporary,
       }
       // Si un MDP est saisi, on l'ajoute au payload
@@ -363,7 +439,13 @@ const saveForm = async () => {
       await updateUser(form.value._id, payload)
       toast.success('Utilisateur modifié')
     } else {
-      await createUser(form.value)
+      await createUser({
+        username: form.value.username,
+        password: form.value.password,
+        role: form.value.role,
+        clientSlug,
+        deviceAccess,
+      })
       toast.success('Utilisateur créé')
     }
     closeModal()
@@ -379,10 +461,10 @@ const clientsList = ref([])
 const route = useRoute()
 const router = useRouter()
 
-// Tenant hérité d'avant le référentiel : présent sur le compte mais inconnu
+// Slug hérité d'avant le référentiel : présent sur le compte mais inconnu
 // de la liste — on l'injecte dans le select pour qu'il reste visible.
-const isLegacyTenant = computed(
-  () => form.value.tenantId && !clientsList.value.some((c) => c.slug === form.value.tenantId),
+const isLegacyClientSlug = computed(
+  () => form.value.clientSlug && !clientsList.value.some((c) => c.slug === form.value.clientSlug),
 )
 
 onMounted(async () => {
@@ -393,12 +475,16 @@ onMounted(async () => {
     toast.error('Erreur chargement du référentiel clients')
   }
   // Arrivée depuis une fiche client ("Créer un compte d'accès") :
-  // ouvre la modale pré-remplie avec le tenant et le rôle prestataire.
+  // ouvre la modale pré-remplie en rôle Accès graphes, rattachée au client
+  // et avec le grant dynamique de ce client déjà coché.
   // La query est ensuite retirée de l'URL pour qu'un F5 ne rouvre pas la modale.
   if (route.query.create === '1') {
     openAddModal()
-    form.value.tenantId = route.query.tenant || ''
-    form.value.role = 'external_provider'
+    form.value.role = 'graph_user'
+    form.value.clientSlug = route.query.tenant || ''
+    if (route.query.tenant) {
+      form.value.deviceAccess = { tenants: [route.query.tenant], macs: [] }
+    }
     router.replace({ query: {} })
   }
 })
@@ -531,11 +617,17 @@ onMounted(async () => {
     color: var(--color-info);
   }
 
-  &--external_provider {
+  &--graph_user {
     background-color: var(--bg-tertiary);
     color: var(--text-primary);
     border: 1px solid var(--border-light);
   }
+}
+
+.access-summary {
+  margin-top: $spacing-1;
+  font-size: $font-size-xs;
+  color: var(--text-tertiary);
 }
 
 .actions-cell {
